@@ -25,13 +25,15 @@
   }
 </script>
 
-<section class="cm:rounded-xl cm:border cm:border-brand/30 cm:bg-brand-light cm:p-5">
-  <div class="cm:mb-3 cm:flex cm:justify-between">
-    <h3>Copy your new key</h3>
-    <button type="button" class="cm:text-sm cm:text-brand" onclick={ondismiss}>Dismiss</button>
+<section class="cm:rounded-xl cm:border cm:border-brand/30 cm:bg-brand-light cm:px-5 cm:py-4">
+  <div class="cm:mb-3 cm:flex cm:items-start cm:justify-between cm:gap-4">
+    <div>
+      <h3>Copy your new key</h3>
+      <p class="cm-note">It is shown only once.</p>
+    </div>
+    <Button variant="ghost" size="sm" onclick={ondismiss}>Dismiss</Button>
   </div>
-  <p class="cm:mb-3 cm:text-sm cm:text-muted">This key is shown only once.</p>
-  <div class="cm:flex cm:gap-3">
+  <div class="cm:flex cm:gap-2">
     <input aria-label="New key" readonly {value} class="cm:font-mono" /><Button
       variant="secondary"
       onclick={copy}>{copied ? 'Copied' : 'Copy'}</Button

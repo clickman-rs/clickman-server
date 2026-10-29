@@ -38,7 +38,7 @@
   }
 </script>
 
-<div class="cm:grid cm:gap-6">
+<div class="cm:grid cm:gap-4">
   {#if query.error}<p role="alert" class="cm-error">{errorMessage(query.error)}</p>{/if}
   {#if data}
     <Keys {projectId} {data} onrefresh={refresh} {allowAccessKeys} />

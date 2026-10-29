@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { Button } from '../ui/index';
+  import { Button, Panel } from '../ui/index';
   import EventFilterFields from '../ui/EventFilterFields.svelte';
   import { duration, filterDraft, filterDefinition } from '../ui/forms';
   import { errorMessage } from '../graphql/errors';
@@ -86,80 +86,96 @@
   }
 </script>
 
-<form onsubmit={submit} class="cm-surface cm:mb-6 cm:p-6">
-  {#if error}<p role="alert" class="cm-error cm:mb-4">{error}</p>{/if}
-  <fieldset disabled={busy} class="cm:grid cm:gap-4 cm:sm:grid-cols-2">
-    <label>Name<input bind:value={name} required maxlength="200" /></label>
-    <label
-      >Key<input
-        bind:value={key}
-        disabled={!!initial}
-        required
-        pattern="[a-z0-9_]+"
-        maxlength="100"
-      /></label
-    >
-    <label
-      >Condition<select bind:value={kind}>
-        <option value="event">Performed an event</option>
-        <option value="funnel">Reached a funnel stage</option>
-        <option value="inactive_after">Did not complete a follow-up</option>
-      </select></label
-    >
-    {#if kind === 'funnel'}
+<Panel
+  title={initial ? `Edit ${initial.name}` : 'New segment'}
+  note="Webhooks fire when someone enters the segment, a later re-entry included."
+  class="cm:mb-4"
+>
+  <form onsubmit={submit} class="cm-panel-body">
+    {#if error}<p role="alert" class="cm-error cm:mb-4">{error}</p>{/if}
+    <fieldset disabled={busy} class="cm:grid cm:gap-4 cm:sm:grid-cols-2">
+      <label>Name<input bind:value={name} required maxlength="200" /></label>
       <label
-        >Funnel<select bind:value={funnelKey} required
-          ><option value="">Select a funnel</option>
-          {#each funnels as funnel}<option value={funnel.key}>{funnel.name}</option>{/each}</select
-        ></label
-      >
-      <label
-        >Stage (1-based)<input type="number" min="1" max="10" bind:value={atStep} required /></label
-      >
-      <label
-        >Wait after reaching stage<input
-          bind:value={delay}
+        >Key<input
+          bind:value={key}
+          disabled={!!initial}
           required
-          pattern="(0h|[1-9][0-9]*[hd])"
+          pattern="[a-z0-9_]+"
+          maxlength="100"
         /></label
       >
-      <label class="cm:flex cm:items-center cm:gap-2"
-        ><input type="checkbox" bind:checked={excludeLater} />Exclude people who reached a later
-        stage</label
+      <label
+        >Condition<select bind:value={kind}>
+          <option value="event">Performed an event</option>
+          <option value="funnel">Reached a funnel stage</option>
+          <option value="inactive_after">Did not complete a follow-up</option>
+        </select></label
       >
-    {:else}
-      <label>Lookback range<input bind:value={range} required pattern="[1-9][0-9]*[hd]" /></label>
-      <div class="cm:sm:col-span-2"><EventFilterFields bind:filter={entry} /></div>
-      {#if kind === 'inactive_after'}
-        <div class="cm:sm:col-span-2">
-          <EventFilterFields
-            bind:filter={absent}
-            eventLabel="Missing follow-up event"
-            filtersLabel="Missing follow-up property filters (JSON, optional)"
-          />
-        </div>
+      {#if kind === 'funnel'}
         <label
-          >Wait after first event<input
-            bind:value={delay}
+          >Funnel<select bind:value={funnelKey} required
+            ><option value="">Select a funnel</option>
+            {#each funnels as funnel}<option value={funnel.key}>{funnel.name}</option
+              >{/each}</select
+          ></label
+        >
+        <label
+          >Stage (1-based)<input
+            type="number"
+            min="1"
+            max="10"
+            bind:value={atStep}
             required
-            pattern="[1-9][0-9]*[hd]"
           /></label
         >
+        <label
+          >Wait after reaching stage<input
+            bind:value={delay}
+            required
+            pattern="(0h|[1-9][0-9]*[hd])"
+          /></label
+        >
+        <label class="cm:flex cm:items-center cm:gap-2 cm:font-normal cm:sm:col-span-2"
+          ><input type="checkbox" bind:checked={excludeLater} />Exclude people who reached a later
+          stage</label
+        >
+      {:else}
+        <label>Lookback range<input bind:value={range} required pattern="[1-9][0-9]*[hd]" /></label>
+        <div class="cm:rounded-lg cm:border cm:border-line cm:bg-canvas cm:p-3 cm:sm:col-span-2">
+          <EventFilterFields bind:filter={entry} />
+        </div>
+        {#if kind === 'inactive_after'}
+          <div class="cm:rounded-lg cm:border cm:border-line cm:bg-canvas cm:p-3 cm:sm:col-span-2">
+            <EventFilterFields
+              bind:filter={absent}
+              eventLabel="Missing follow-up event"
+              filtersLabel="Missing follow-up property filters (JSON, optional)"
+            />
+          </div>
+          <label
+            >Wait after first event<input
+              bind:value={delay}
+              required
+              pattern="[1-9][0-9]*[hd]"
+            /></label
+          >
+        {/if}
       {/if}
-    {/if}
-    <label class="cm:flex cm:items-center cm:gap-2 cm:sm:col-span-2"
-      ><input type="checkbox" bind:checked={backfill} />Emit entry events for existing matches after
-      this rule is saved</label
-    >
-    <p class="cm:text-xs cm:text-muted cm:sm:col-span-2">
-      Without backfill, historical matches enter the audience silently. Webhooks fire on entry,
-      including a later re-entry. Timers are checked by the worker.
-    </p>
-    <div class="cm:flex cm:gap-2">
-      <Button type="submit">{busy ? 'Saving…' : 'Save segment'}</Button><Button
-        variant="ghost"
-        onclick={oncancel}>Cancel</Button
-      >
-    </div>
-  </fieldset>
-</form>
+      <div class="cm:grid cm:gap-1 cm:sm:col-span-2">
+        <label class="cm:flex cm:items-center cm:gap-2 cm:font-normal"
+          ><input type="checkbox" bind:checked={backfill} />Emit entry events for existing matches
+          after this rule is saved</label
+        >
+        <p class="cm:pl-6 cm:text-xs cm:text-muted">
+          Without it, people who already match enter silently. Timers are checked by the worker.
+        </p>
+      </div>
+      <div class="cm:flex cm:gap-2 cm:sm:col-span-2">
+        <Button type="submit">{busy ? 'Saving…' : 'Save segment'}</Button><Button
+          variant="ghost"
+          onclick={oncancel}>Cancel</Button
+        >
+      </div>
+    </fieldset>
+  </form>
+</Panel>

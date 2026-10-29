@@ -16,7 +16,7 @@ Build/pack it using the commands below, copy it into the host repository, then
 install it by relative path:
 
 ```sh
-pnpm add ./vendor/clickman-dashboard-0.2.2.tgz
+pnpm add ./vendor/clickman-dashboard-0.3.0.tgz
 ```
 
 ```svelte
@@ -119,8 +119,13 @@ Customize inherited variables on an enclosing element:
 ```
 
 `ClickmanButton` is also exported for a host's login/header inside a `.clickman`
-wrapper. Internal screen components are private. Typed GraphQL documents are
-exported from `@clickman/dashboard/client`.
+wrapper: `variant` is `primary`, `secondary`, `ghost`, `danger` or `danger-ghost`,
+`size` is `md` or `sm`. Internal screen components are private. Typed GraphQL
+documents are exported from `@clickman/dashboard/client`.
+
+The workspace renders no page heading of its own: a one-line toolbar names the
+project in its picker, then come the section tabs. The host's page keeps its
+own title.
 
 ## Development and release
 

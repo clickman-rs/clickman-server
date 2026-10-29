@@ -16,10 +16,15 @@
   } from './graphql/generated';
   import { dataOrThrow, errorMessage } from './graphql/errors';
   import { pollVisible } from './graphql/poll.svelte';
-  import type { ClickmanRoute, ClickmanWorkspaceProps } from './types';
+  import {
+    clickmanSections,
+    type ClickmanRoute,
+    type ClickmanSection,
+    type ClickmanWorkspaceProps,
+  } from './types';
   import SegmentsScreen from './segments/SegmentsScreen.svelte';
   import type { ActiveDay, Cohort, EventTotal, FunnelReport, Settings } from './reports';
-  import ProjectPicker from './projects/ProjectPicker.svelte';
+  import ProjectForm from './projects/ProjectForm.svelte';
   import OverviewScreen from './overview/OverviewScreen.svelte';
   import RetentionScreen from './retention/RetentionScreen.svelte';
   import FunnelsScreen from './funnels/FunnelsScreen.svelte';
@@ -33,6 +38,13 @@
     allowAccessKeys,
     maxRetentionDays,
   }: Omit<ClickmanWorkspaceProps, 'client'> = $props();
+  const sectionNames: Record<ClickmanSection, string> = {
+    overview: 'Overview',
+    retention: 'Retention',
+    funnels: 'Funnels',
+    segments: 'Segments',
+    settings: 'Settings',
+  };
   const projectsQuery = createQuery<ProjectsQuery>({ query: ProjectsDocument });
   // Permissions can arrive while a slow project list is still loading.
   const accessQuery = createQuery<DashboardAccessQuery>({ query: DashboardAccessDocument });
@@ -45,14 +57,19 @@
     query: RefreshAnalyticsDocument,
   });
   let notice = $state('');
+  let adding = $state(false);
   let creating = $state(false);
   let refreshing = $state(false);
   const projects = $derived(projectsQuery.data?.projects.edges.map((edge) => edge.node) ?? []);
+  const canCreate = $derived(accessQuery.data?.viewer.canCreateProjects ?? false);
   // Cachebay can keep the previous response while fetching new variables.
   const project = $derived(
     analytics.data?.project.id === route.projectId ? analytics.data.project : undefined,
   );
   const current = $derived(project ?? projects.find((item) => item.id === route.projectId));
+  const sections = $derived(
+    clickmanSections.filter((section) => section !== 'settings' || current?.canAdmin),
+  );
   const reports = $derived(project?.reports ?? []);
   const days = $derived(
     (
@@ -103,15 +120,13 @@
     },
   );
 
+  // `creating` is the form's busy flag: it lasts until the new project is shown, so the
+  // form stays mounted through this and a failed refresh keeps its error there.
   async function created(id: string) {
-    creating = true;
-    try {
-      await projectsQuery.refetch();
-      if (projectsQuery.error) throw projectsQuery.error;
-      await onnavigate({ projectId: id, section: 'overview' });
-    } finally {
-      creating = false;
-    }
+    await projectsQuery.refetch();
+    if (projectsQuery.error) throw projectsQuery.error;
+    await onnavigate({ projectId: id, section: 'overview' });
+    adding = false;
   }
   async function reloadAnalytics() {
     await analytics.refetch();
@@ -132,65 +147,85 @@
   }
 </script>
 
-{#if projectsQuery.error}<div role="alert" class="cm-error cm:mb-5">
+{#if projectsQuery.error}<div role="alert" class="cm-error cm:mb-4">
     {errorMessage(projectsQuery.error)}
   </div>{/if}
 {#if accessQuery.error && (!projectsQuery.error || errorMessage(accessQuery.error) !== errorMessage(projectsQuery.error))}<div
     role="alert"
-    class="cm-error cm:mb-5"
+    class="cm-error cm:mb-4"
   >
     {errorMessage(accessQuery.error)}
   </div>{/if}
-{#if notice}<div role="alert" class="cm-error cm:mb-5">{notice}</div>{/if}
-<ProjectPicker
-  {projects}
-  selected={route.projectId}
-  canCreate={accessQuery.data?.viewer.canCreateProjects ?? false}
-  onselect={(id) => {
-    void navigate({ projectId: id, section: route.section });
-  }}
-  oncreated={created}
-/>
+{#if notice}<div role="alert" class="cm-error cm:mb-4">{notice}</div>{/if}
+{#if projects.length}
+  <div class="cm:mb-2 cm:flex cm:flex-wrap cm:items-center cm:gap-2">
+    <select
+      aria-label="Project"
+      class="cm:h-8 cm:w-auto cm:max-w-64 cm:font-medium"
+      value={route.projectId ?? ''}
+      disabled={creating}
+      onchange={(event) => {
+        void navigate({ projectId: event.currentTarget.value, section: route.section });
+      }}
+    >
+      {#if !route.projectId}<option value="" disabled>Choose a project</option>{/if}
+      {#each projects as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
+    </select>
+    {#if canCreate}<Button
+        variant="ghost"
+        size="sm"
+        disabled={creating}
+        aria-expanded={adding}
+        onclick={() => (adding = !adding)}>+ New project</Button
+      >{/if}
+    {#if route.projectId}<div class="cm:ml-auto cm:flex cm:items-center cm:gap-3">
+        <span class="cm:text-xs cm:text-muted"
+          >{computed
+            ? `Updated ${new Date(computed).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+            : 'Waiting for the first report'}</span
+        >{#if current?.canAdmin}<Button
+            variant="secondary"
+            size="sm"
+            disabled={refreshing}
+            onclick={updateReports}
+            ><svg
+              aria-hidden="true"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              class="cm:size-3.5 cm:text-muted {refreshing ? 'cm:animate-spin' : ''}"
+              ><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v2.6h-2.6" /></svg
+            >{refreshing ? 'Updating…' : 'Refresh reports'}</Button
+          >{/if}
+      </div>{/if}
+  </div>
+{/if}
+{#if canCreate && (adding || creating || (projectsQuery.data && !projects.length))}
+  <ProjectForm
+    bind:busy={creating}
+    oncreated={created}
+    oncancel={projects.length ? () => (adding = false) : undefined}
+  />
+{/if}
 
 {#if route.projectId}
-  <div class="cm:flex cm:flex-wrap cm:items-center cm:justify-between cm:gap-5">
-    <div>
-      <p class="cm-section-label cm:mb-2">{current?.slug ?? ''}</p>
-      <h1>{current?.name ?? 'Project'}</h1>
-      <p class="cm:mt-2 cm:text-sm cm:text-muted">Activity, retention and the paths people take.</p>
-    </div>
-    <div class="cm:flex cm:items-center cm:gap-4">
-      <span class="cm:text-xs cm:text-muted"
-        >{computed
-          ? `Updated ${new Date(computed).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-          : 'Waiting for first report'}</span
-      >{#if current?.canAdmin}<Button
-          variant="secondary"
-          disabled={refreshing}
-          onclick={updateReports}>{refreshing ? 'Updating…' : 'Refresh reports'}</Button
-        >{/if}
-    </div>
-  </div>
-  <nav
-    aria-label="Analytics sections"
-    class="cm:mb-7 cm:mt-7 cm:flex cm:flex-wrap cm:gap-7 cm:border-b cm:border-line"
-  >
-    {#each ['overview', 'retention', 'funnels', 'segments', ...(current?.canAdmin ? ['settings'] : [])] as section}
+  <nav aria-label="Analytics sections" class="cm-tabs cm:mb-5">
+    {#each sections as section (section)}
       <button
         type="button"
-        class="cm-tab cm:capitalize"
+        class="cm-tab"
         class:active={route.section === section}
         aria-current={route.section === section ? 'page' : undefined}
         onclick={() => {
-          void navigate({
-            projectId: route.projectId,
-            section: section as ClickmanRoute['section'],
-          });
-        }}>{section}</button
+          void navigate({ projectId: route.projectId, section });
+        }}>{sectionNames[section]}</button
       >
     {/each}
   </nav>
-  {#if analytics.error}<div role="alert" class="cm-error cm:mb-6">
+  {#if analytics.error}<div role="alert" class="cm-error cm:mb-4">
       {errorMessage(analytics.error)}
     </div>{/if}
   {#if !project && !analytics.error}<div role="status" class="cm-empty">Loading analytics…</div>
@@ -219,23 +254,16 @@
             {allowAccessKeys}
             {maxRetentionDays}
           />{/key}
-      {:else}<div class="cm-surface cm:p-6">
-          <h2>Project administrator access required.</h2>
-          <p class="cm:mt-2 cm:text-sm cm:text-muted">You can view reports for this project.</p>
+      {:else}<div class="cm-surface cm-panel-head">
+          <div>
+            <h2>Project administrator access required.</h2>
+            <p class="cm-note">You can view reports for this project.</p>
+          </div>
         </div>{/if}
     {/if}
   {/if}
 {:else if projectsQuery.data && !projects.length && accessQuery.data}
-  <div class="cm-empty">
-    {accessQuery.data.viewer.canCreateProjects
-      ? 'No projects yet. Create a project to start collecting events.'
-      : 'No accessible projects.'}
-  </div>
+  {#if !canCreate}<div class="cm-empty">No accessible projects.</div>{/if}
 {:else if !projectsQuery.data && !projectsQuery.error}<div role="status" class="cm-empty">
     Loading projects…
   </div>{/if}
-<footer
-  class="cm:mt-10 cm:flex cm:justify-between cm:border-t cm:border-line cm:pt-5 cm:text-xs cm:text-muted"
->
-  <span>Clickman</span><span>Days and cohorts use UTC.</span>
-</footer>

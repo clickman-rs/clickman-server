@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createQuery, createMutation } from 'cachebay/svelte';
-  import { Button } from '../ui/index';
+  import { Button, Panel } from '../ui/index';
   import { createAction } from '../ui/action.svelte';
   import { pollVisible } from '../graphql/poll.svelte';
   import {
@@ -97,20 +97,16 @@
   }
 </script>
 
-<div class="cm:mb-5 cm:flex cm:flex-wrap cm:items-center cm:justify-between cm:gap-3">
-  <div>
-    <h2>Segments</h2>
-    <p class="cm:mt-1 cm:text-sm cm:text-muted">
-      Saved audiences, funnel stages and time-based follow-ups.
-    </p>
-  </div>
+<div class="cm:mb-4 cm:flex cm:flex-wrap cm:items-center cm:justify-between cm:gap-3">
+  <p class="cm:text-muted">Saved audiences, funnel stages and time-based follow-ups.</p>
   {#if canAdmin}<Button
       variant="secondary"
+      size="sm"
       disabled={action.busy}
       onclick={() => (draft = draft ? null : {})}>+ New segment</Button
     >{/if}
 </div>
-{#if action.error || notice || query.error}<div role="alert" class="cm-error cm:mb-5">
+{#if action.error || notice || query.error}<div role="alert" class="cm-error cm:mb-4">
     {action.error || notice || errorMessage(query.error)}
   </div>{/if}
 {#if draft && canAdmin}
@@ -125,56 +121,78 @@
     />
   {/key}
 {/if}
-{#if segments.length}
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex (The named scroll region needs keyboard focus to expose off-screen columns.) -->
-  <div class="cm-surface cm:overflow-x-auto" role="region" aria-label="Saved segments" tabindex="0">
-    <table class="cm:min-w-[600px]">
-      <thead
-        ><tr
-          ><th>Segment</th><th>Members</th><th>Status</th><th>Evaluated</th>{#if canAdmin}<th
-              >Actions</th
-            >{/if}</tr
-        ></thead
-      ><tbody>
-        {#each segments as segment (segment.id)}<tr
-            ><td class="cm:min-w-56 cm:font-medium"
-              >{segment.name}<span class="cm:mt-1 cm:block cm:text-xs cm:text-muted"
-                >{segment.key}</span
-              ></td
-            ><td>{segment.members.toLocaleString()}</td><td
-              >{segment.enabled ? 'Active' : 'Paused'}</td
-            ><td
-              >{segment.evaluatedAt
-                ? new Date(segment.evaluatedAt).toLocaleString()
-                : 'Waiting for evaluation'}</td
-            >{#if canAdmin}<td
-                ><div class="cm:flex cm:flex-wrap cm:gap-2">
-                  <Button variant="ghost" disabled={action.busy} onclick={() => edit(segment)}
-                    >Edit</Button
-                  ><Button variant="ghost" disabled={action.busy} onclick={() => toggle(segment)}
-                    >{segment.enabled ? 'Pause' : 'Resume'}</Button
-                  ><Button
-                    variant="danger"
-                    disabled={action.busy}
-                    onclick={() => deleteSegment(segment.id)}>Delete</Button
-                  >
-                </div></td
-              >{/if}</tr
-          >{/each}
-      </tbody>
-    </table>
-  </div>
-{:else}<div class="cm-empty">
-    {query.data
-      ? 'No segments yet. Create an audience to follow people through a funnel.'
-      : 'Loading segments…'}
-  </div>{/if}
+<div class="cm:grid cm:gap-4">
+  {#if segments.length}
+    <Panel title="Saved segments">
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (The named scroll region needs keyboard focus to expose off-screen columns.) -->
+      <div class="cm-flush" role="region" aria-label="Saved segments" tabindex="0">
+        <table class="cm:min-w-[600px]">
+          <thead
+            ><tr
+              ><th>Segment</th><th class="cm:text-right">Members</th><th>Status</th><th
+                >Evaluated</th
+              >{#if canAdmin}<th><span class="cm:sr-only">Actions</span></th>{/if}</tr
+            ></thead
+          ><tbody>
+            {#each segments as segment (segment.id)}<tr
+                ><td class="cm:min-w-56"
+                  ><span class="cm:font-medium">{segment.name}</span><span
+                    class="cm:block cm:text-xs cm:text-muted">{segment.key}</span
+                  ></td
+                ><td class="cm:text-right">{segment.members.toLocaleString()}</td><td
+                  ><span
+                    class="cm:inline-flex cm:items-center cm:gap-1.5 {segment.enabled
+                      ? ''
+                      : 'cm:text-muted'}"
+                    ><span
+                      aria-hidden="true"
+                      class="cm:size-1.5 cm:rounded-full {segment.enabled
+                        ? 'cm:bg-brand'
+                        : 'cm:bg-line'}"
+                    ></span>{segment.enabled ? 'Active' : 'Paused'}</span
+                  ></td
+                ><td class="cm:text-muted"
+                  >{segment.evaluatedAt
+                    ? new Date(segment.evaluatedAt).toLocaleString()
+                    : 'Waiting for evaluation'}</td
+                >{#if canAdmin}<td
+                    ><div class="cm:flex cm:justify-end cm:gap-1">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={action.busy}
+                        onclick={() => edit(segment)}>Edit</Button
+                      ><Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={action.busy}
+                        onclick={() => toggle(segment)}
+                        >{segment.enabled ? 'Pause' : 'Resume'}</Button
+                      ><Button
+                        variant="danger-ghost"
+                        size="sm"
+                        disabled={action.busy}
+                        onclick={() => deleteSegment(segment.id)}>Delete</Button
+                      >
+                    </div></td
+                  >{/if}</tr
+              >{/each}
+          </tbody>
+        </table>
+      </div>
+    </Panel>
+  {:else if !draft}<p class="cm-surface cm-empty">
+      {query.data
+        ? 'No segments yet. Create an audience to follow people through a funnel.'
+        : 'Loading segments…'}
+    </p>{/if}
 
-{#if canAdmin}<WebhooksPanel
-    bind:this={hooksPanel}
-    {projectId}
-    {segments}
-    {canAdmin}
-    {action}
-    {createWebhook}
-  />{/if}
+  {#if canAdmin}<WebhooksPanel
+      bind:this={hooksPanel}
+      {projectId}
+      {segments}
+      {canAdmin}
+      {action}
+      {createWebhook}
+    />{/if}
+</div>

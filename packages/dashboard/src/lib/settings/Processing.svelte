@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { createMutation } from 'cachebay/svelte';
-  import { Button } from '../ui/index';
+  import { Button, Panel } from '../ui/index';
   import { createAction } from '../ui/action.svelte';
   import { dataOrThrow } from '../graphql/errors';
   import {
@@ -21,6 +21,7 @@
     onchanged: () => Promise<void>;
     maxRetentionDays?: number;
   } = $props();
+  const uid = $props.id();
   const action = createAction();
   const update = createMutation<UpdateSettingsMutation, UpdateSettingsMutationVariables>({
     query: UpdateSettingsDocument,
@@ -70,17 +71,13 @@
   }
 </script>
 
-{#if action.error}<p role="alert" class="cm-error">{action.error}</p>{/if}
-{#if saved}<p role="status" class="cm:rounded-lg cm:bg-brand-light cm:p-4 cm:text-sm cm:text-brand">
-    {saved}
-  </p>{/if}
-<fieldset disabled={action.busy}>
-  <section class="cm-surface cm:p-6">
-    <h2>Processing and retention</h2>
-    <form
-      onsubmit={saveSettings}
-      class="cm:mt-5 cm:grid cm:gap-5 cm:sm:grid-cols-2 cm:lg:grid-cols-3"
-    >
+<Panel
+  title="Processing and retention"
+  note="Retention removes complete months. Events awaiting delivery stay until delivery finishes."
+>
+  <form onsubmit={saveSettings} class="cm-panel-body">
+    {#if action.error}<p role="alert" class="cm-error cm:mb-4">{action.error}</p>{/if}
+    <fieldset disabled={action.busy} class="cm:grid cm:gap-4 cm:sm:grid-cols-2 cm:lg:grid-cols-3">
       <label
         >Maximum event age (days)<input
           type="number"
@@ -97,18 +94,23 @@
           max="365"
           required
         /></label
-      ><label
-        >Retention (days)<input
-          type="number"
-          bind:value={retention}
-          min="1"
-          max={maxRetentionDays ?? 36500}
-          placeholder={maxRetentionDays ? `Up to ${maxRetentionDays} days` : 'Keep forever'}
-          required={maxRetentionDays !== undefined}
-        />{#if maxRetentionDays}<span class="cm:text-xs cm:font-normal cm:text-muted"
-            >Your plan includes up to {maxRetentionDays} days.</span
-          >{/if}</label
       >
+      <div class="cm:grid cm:gap-1.5">
+        <label
+          >Retention (days)<input
+            type="number"
+            bind:value={retention}
+            min="1"
+            max={maxRetentionDays ?? 36500}
+            placeholder={maxRetentionDays ? `Up to ${maxRetentionDays} days` : 'Keep forever'}
+            required={maxRetentionDays !== undefined}
+            aria-describedby={maxRetentionDays ? `${uid}-retention` : undefined}
+          /></label
+        >
+        {#if maxRetentionDays}<p id="{uid}-retention" class="cm:text-xs cm:text-muted">
+            Your plan includes up to {maxRetentionDays} days.
+          </p>{/if}
+      </div>
       <label
         >Processing delay (seconds)<input
           type="number"
@@ -134,25 +136,34 @@
           required
         /></label
       >
-      <label class="cm:sm:col-span-2 cm:lg:col-span-3"
-        >Sensitive property fragments<input bind:value={fragments} /><span
-          class="cm:text-xs cm:font-normal cm:text-muted"
-          >Comma-separated fragments. Matching properties are filtered before storage.</span
-        ></label
-      >
-      <label class="cm:sm:col-span-2 cm:lg:col-span-3"
-        >Browser origins<input
-          bind:value={origins}
-          placeholder="https://example.com, https://staging.example.com"
-        /><span class="cm:text-xs cm:font-normal cm:text-muted"
-          >Optional comma-separated origins. Native SDKs continue to work without an Origin header.
-          Public write keys still require rate limits.</span
-        ></label
-      >
-      <p class="cm:text-xs cm:text-muted cm:sm:col-span-2 cm:lg:col-span-3">
-        Retention removes complete months. Events awaiting delivery remain until delivery finishes.
-      </p>
-      <div><Button type="submit" disabled={action.busy}>Save settings</Button></div>
-    </form>
-  </section>
-</fieldset>
+      <div class="cm:grid cm:gap-1.5 cm:sm:col-span-2 cm:lg:col-span-3">
+        <label
+          >Sensitive property fragments<input
+            bind:value={fragments}
+            aria-describedby="{uid}-fragments"
+          /></label
+        >
+        <p id="{uid}-fragments" class="cm:text-xs cm:text-muted">
+          Comma-separated. Matching properties are filtered before storage.
+        </p>
+      </div>
+      <div class="cm:grid cm:gap-1.5 cm:sm:col-span-2 cm:lg:col-span-3">
+        <label
+          >Browser origins<input
+            bind:value={origins}
+            placeholder="https://example.com, https://staging.example.com"
+            aria-describedby="{uid}-origins"
+          /></label
+        >
+        <p id="{uid}-origins" class="cm:text-xs cm:text-muted">
+          Optional, comma-separated. Native SDKs work without an Origin header. Public write keys
+          still need rate limits.
+        </p>
+      </div>
+      <div class="cm:flex cm:items-center cm:gap-3 cm:sm:col-span-2 cm:lg:col-span-3">
+        <Button type="submit" disabled={action.busy}>Save settings</Button>
+        {#if saved}<p role="status" class="cm-notice">{saved}</p>{/if}
+      </div>
+    </fieldset>
+  </form>
+</Panel>

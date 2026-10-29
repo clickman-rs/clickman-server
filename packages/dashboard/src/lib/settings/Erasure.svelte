@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createMutation } from 'cachebay/svelte';
-  import { Button } from '../ui/index';
+  import { Button, Panel } from '../ui/index';
   import { createAction } from '../ui/action.svelte';
   import { dataOrThrow } from '../graphql/errors';
   import {
@@ -34,28 +34,26 @@
   }
 </script>
 
-{#if action.error}<p role="alert" class="cm-error">{action.error}</p>{/if}
-{#if saved}<p role="status" class="cm:rounded-lg cm:bg-brand-light cm:p-4 cm:text-sm cm:text-brand">
-    {saved}
-  </p>{/if}
-<fieldset disabled={action.busy}>
-  <section class="cm-surface cm:border-red-200 cm:p-6">
-    <h2>Erase user data</h2>
-    <p class="cm:mt-1 cm:text-sm cm:text-muted">
-      Remove this user's events and activity from this project. Data already forwarded must be
-      erased at the destination separately.
-    </p>
-    <form onsubmit={eraseActor} class="cm:mt-5 cm:grid cm:gap-4">
-      <label>External user ID<input bind:value={externalId} placeholder="user_42" required /></label
+<Panel
+  title="Erase user data"
+  note="Removes a user's events and activity from this project. Data already forwarded must be erased at the destination separately."
+  danger
+>
+  <form onsubmit={eraseActor} class="cm-panel-body">
+    {#if action.error}<p role="alert" class="cm-error cm:mb-4">{action.error}</p>{/if}
+    <fieldset disabled={action.busy} class="cm:grid cm:gap-3">
+      <label class="cm:max-w-md"
+        >External user ID<input bind:value={externalId} placeholder="user_42" required /></label
       ><label class="cm:flex cm:items-center cm:gap-2 cm:font-normal"
         ><input type="checkbox" bind:checked={confirmErase} />I want to permanently erase this
         user's data.</label
       >
-      <div>
+      <div class="cm:flex cm:items-center cm:gap-3">
         <Button type="submit" variant="danger" disabled={!confirmErase || action.busy}
           >Erase data</Button
         >
+        {#if saved}<p role="status" class="cm-notice">{saved}</p>{/if}
       </div>
-    </form>
-  </section>
-</fieldset>
+    </fieldset>
+  </form>
+</Panel>

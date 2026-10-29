@@ -35,6 +35,19 @@ collections after writes and acknowledge saved definitions even if refresh fails
 The landing separates fictional data from its Svelte host and renders guide
 headings/contents, including the new MCP guide.
 
+The dashboard 0.3.0 tightens the workspace. One toolbar row holds the project
+picker, project creation, the report time and refresh; the slug label, project
+heading, tagline and footer are gone, so an embedding host's own title is the
+page heading. Panels share one title row and padding, tables run edge to edge,
+controls are 36 px (32 px in toolbars and rows), and destructive row actions are
+red. The activity chart has a rounded scale and a hover readout; retention shows
+an all-cohorts row weighted by cohort size; funnel steps are aligned bars with
+medians in readable units. Missing spaces in empty states are fixed, and the
+webhook form waits for a segment instead of rendering disabled. On a phone the
+tabs scroll and wide tables scroll inside their panel. Field hints describe their
+fields instead of joining their names, tab focus is drawn inside the tab row, and
+the standalone page keeps a visually hidden heading.
+
 Material review findings fixed with regressions:
 
 - ClickHouse report refresh re-acquired a one-connection metadata pool. Shared

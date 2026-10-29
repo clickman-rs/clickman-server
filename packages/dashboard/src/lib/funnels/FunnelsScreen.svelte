@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createMutation } from 'cachebay/svelte';
-  import { Button } from '../ui/index';
+  import { Button, Panel } from '../ui/index';
   import {
     SaveFunnelDocument,
     DeleteFunnelDocument,
@@ -9,7 +9,7 @@
     type DeleteFunnelMutation,
     type DeleteFunnelMutationVariables,
   } from '../graphql/generated';
-  import { number, percentage, type FunnelReport } from '../reports';
+  import { elapsed, number, percentage, type FunnelReport } from '../reports';
   import { createAction } from '../ui/action.svelte';
   import { dataOrThrow } from '../graphql/errors';
   import FunnelEditor from './FunnelEditor.svelte';
@@ -52,22 +52,22 @@
       if (draft?.funnel?.key === key) draft = null;
     });
   }
+  const terms = (definition: unknown) => {
+    const { range = '90d', window = '7d' } = definition as { range?: string; window?: string };
+    return `People entering in the last ${range}, converting within ${window}`;
+  };
 </script>
 
-<div class="cm:mb-5 cm:flex cm:items-center cm:justify-between">
-  <div>
-    <h2>Funnels</h2>
-    <p class="cm:mt-1 cm:text-sm cm:text-muted">
-      Follow an ordered path from first action to conversion.
-    </p>
-  </div>
+<div class="cm:mb-4 cm:flex cm:flex-wrap cm:items-center cm:justify-between cm:gap-3">
+  <p class="cm:text-muted">Follow an ordered path from the first action to conversion.</p>
   {#if canAdmin}<Button
       variant="secondary"
+      size="sm"
       disabled={action.busy}
       onclick={() => (draft = draft && !draft.funnel ? null : {})}>+ New funnel</Button
     >{/if}
 </div>
-{#if action.error}<div role="alert" class="cm-error cm:mb-5">{action.error}</div>{/if}
+{#if action.error}<div role="alert" class="cm-error cm:mb-4">{action.error}</div>{/if}
 {#if draft && canAdmin}
   {#key draft.funnel?.id ?? 'new'}
     <FunnelEditor
@@ -78,71 +78,79 @@
     />
   {/key}
 {/if}
-{#if !definitions.length}<div class="cm-surface cm-empty">
-    No funnels yet.{#if canAdmin}
-      Create one to measure conversion.{/if}
-  </div>{/if}
-<div class="cm:grid cm:gap-5">
-  {#each definitions as definition}
+{#if !definitions.length && !draft}<p class="cm-surface cm-empty">
+    {canAdmin ? 'No funnels yet. Create one to measure conversion.' : 'No funnels yet.'}
+  </p>{/if}
+<div class="cm:grid cm:gap-4">
+  {#each definitions as definition (definition.id)}
     {@const report = reports.find((r) => r.key === definition.key)}
-    <section class="cm-surface cm:p-6" aria-label={definition.name}>
-      <div class="cm:mb-6 cm:flex cm:justify-between">
-        <div>
-          <h2>{definition.name}</h2>
-          <p class="cm:mt-1 cm:text-xs cm:text-muted">
-            {String((definition.definition as { range?: string }).range ?? '90d')} entry range · {String(
-              (definition.definition as { window?: string }).window ?? '7d',
-            )} to convert
-          </p>
-        </div>
-        {#if canAdmin}<div class="cm:flex cm:items-start cm:gap-3">
-            <Button
-              variant="ghost"
-              disabled={action.busy}
-              onclick={() => (draft = { funnel: definition })}>Edit</Button
-            ><Button
-              variant="ghost"
-              disabled={action.busy}
-              onclick={() => deleteFunnel(definition.key)}>Delete</Button
-            >
-          </div>{/if}
+    <Panel title={definition.name} note={terms(definition.definition)} label={definition.name}>
+      {#snippet actions()}{#if canAdmin}<Button
+            variant="ghost"
+            size="sm"
+            disabled={action.busy}
+            onclick={() => (draft = { funnel: definition })}>Edit</Button
+          ><Button
+            variant="danger-ghost"
+            size="sm"
+            disabled={action.busy}
+            onclick={() => deleteFunnel(definition.key)}>Delete</Button
+          >{/if}{/snippet}
+      <div class="cm-panel-body">
+        {#if report}
+          {@const entrants = report.steps[0]?.actors ?? 0}
+          <!-- One grid for every step, so the bars line up whatever the figures beside them. -->
+          <ol
+            class="cm:grid cm:gap-x-4 cm:gap-y-3 cm:sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_auto]"
+          >
+            {#each report.steps as step, i (i)}
+              <li class="cm:grid cm:items-center cm:gap-1 cm:sm:col-span-3 cm:sm:grid-cols-subgrid">
+                <div class="cm:min-w-0">
+                  <span class="cm:text-xs cm:text-muted">Step {i + 1}</span>
+                  <p class="cm:truncate cm:font-medium" title={step.events.join(' / ')}>
+                    {step.events.join(' / ')}
+                  </p>
+                </div>
+                <div class="cm:h-5 cm:overflow-hidden cm:rounded-md cm:bg-brand-light">
+                  <div
+                    class="cm:h-full cm:rounded-md cm:bg-brand"
+                    style:width="{entrants ? Math.max(0.5, (step.actors / entrants) * 100) : 0}%"
+                  ></div>
+                </div>
+                <div class="cm:whitespace-nowrap cm:sm:text-right">
+                  <span class="cm:font-semibold cm:tabular-nums">{number(step.actors)}</span>
+                  <p class="cm:text-xs cm:text-muted">
+                    {`${percentage(step.actors, entrants)} of entrants${step.median_seconds === null ? '' : ` · ${elapsed(step.median_seconds)} median`}`}
+                  </p>
+                </div>
+              </li>
+            {/each}
+          </ol>
+          {#if report.breakdown.length}<div class="cm:mt-5">
+              <h3 class="cm:mb-2">By {report.breakdown_key}</h3>
+              <div class="cm:overflow-x-auto cm:rounded-lg cm:border cm:border-line">
+                <table>
+                  <thead
+                    ><tr
+                      ><th>Value</th>{#each report.steps as _, i (i)}<th class="cm:text-right"
+                          >Step {i + 1}</th
+                        >{/each}</tr
+                    ></thead
+                  ><tbody
+                    >{#each report.breakdown as row, r (r)}<tr
+                        ><td>{String(row.value ?? 'Missing')}</td
+                        >{#each row.actors as count, i (i)}<td class="cm:text-right"
+                            >{number(count)}</td
+                          >{/each}</tr
+                      >{/each}</tbody
+                  >
+                </table>
+              </div>
+            </div>{/if}
+        {:else}<p class="cm:text-muted">
+            This funnel will be computed on the next report refresh.
+          </p>{/if}
       </div>
-      {#if report}<div class="cm:grid cm:gap-4 cm:sm:grid-cols-2 cm:lg:grid-cols-4">
-          {#each report.steps as step, i}<div class="cm:rounded-xl cm:border cm:border-line cm:p-4">
-              <p class="cm-section-label">Step {i + 1}</p>
-              <p class="cm:mt-3 cm:break-words cm:text-sm cm:font-medium">
-                {step.events.join(' / ')}
-              </p>
-              <p class="cm:mt-4 cm:text-2xl cm:font-semibold cm:tabular-nums">
-                {number(step.actors)}
-              </p>
-              <p class="cm:mt-2 cm:text-xs cm:text-muted">
-                {percentage(step.actors, report.steps[0].actors)} of entrants{#if step.median_seconds !== null}
-                  · {step.median_seconds}s median{/if}
-              </p>
-            </div>{/each}
-        </div>
-        {#if report.breakdown.length}<div class="cm:mt-6 cm:overflow-x-auto">
-            <h3 class="cm:mb-3">By {report.breakdown_key}</h3>
-            <table>
-              <thead
-                ><tr
-                  ><th>Value</th>{#each report.steps as _, i}<th class="cm:text-right"
-                      >Step {i + 1}</th
-                    >{/each}</tr
-                ></thead
-              ><tbody
-                >{#each report.breakdown as row}<tr
-                    ><td>{String(row.value ?? 'Missing')}</td>{#each row.actors as count}<td
-                        class="cm:text-right">{number(count)}</td
-                      >{/each}</tr
-                  >{/each}</tbody
-              >
-            </table>
-          </div>{/if}
-      {:else}<p class="cm:text-sm cm:text-muted">
-          This funnel will be computed on the next report refresh.
-        </p>{/if}
-    </section>
+    </Panel>
   {/each}
 </div>

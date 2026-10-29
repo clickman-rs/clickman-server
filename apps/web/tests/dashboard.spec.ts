@@ -1,5 +1,8 @@
-import { test, expect, type APIRequestContext } from '@playwright/test';
+import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 const root = process.env.CLICKMAN_TEST_ADMIN_TOKEN ?? 'clickman-ui-test-root-token-32-bytes-long';
+/** The project the workspace shows: the one its picker has selected. */
+const shownProject = (page: Page) =>
+  page.getByLabel('Project', { exact: true }).locator('option:checked');
 
 test('segments preserve paused state when edited and accept a scoped Zapier webhook', async ({
   page,
@@ -209,9 +212,9 @@ test('create a project, issue a source key, ingest events and see reports', asyn
   await page.getByLabel('Project name').fill(name);
   await page.getByLabel('Project slug').fill(`browser-${Date.now()}`);
   await page.getByRole('button', { name: 'Create project', exact: true }).click();
-  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  await expect(shownProject(page)).toHaveText(name);
   const projectId = await page.getByLabel('Project', { exact: true }).inputValue();
-  await page.getByRole('button', { name: 'settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByLabel('Source name').fill('browser');
   await page.getByRole('button', { name: 'Create write key' }).click();
   await expect(page.getByLabel('New key')).toHaveValue(/^cmw_/);
@@ -245,11 +248,11 @@ test('create a project, issue a source key, ingest events and see reports', asyn
     },
   });
   expect(response.status()).toBe(202);
-  await page.getByRole('button', { name: 'overview', exact: true }).click();
+  await page.getByRole('button', { name: 'Overview', exact: true }).click();
   await page.getByRole('button', { name: 'Refresh reports', exact: true }).click();
   await expect(page.getByRole('cell', { name: 'browser_export', exact: true })).toBeVisible();
   expect(await page.getByLabel('Project', { exact: true }).inputValue()).toBe(projectId);
-  await page.getByRole('button', { name: 'funnels', exact: true }).click();
+  await page.getByRole('button', { name: 'Funnels', exact: true }).click();
   await page.getByRole('button', { name: '+ New funnel' }).click();
   await page.getByLabel('Name', { exact: true }).fill('Export conversion');
   await page.getByLabel('Key', { exact: true }).fill('export');
@@ -262,14 +265,14 @@ test('create a project, issue a source key, ingest events and see reports', asyn
   await page.getByRole('button', { name: 'Refresh reports', exact: true }).click();
   await expect(page.getByRole('cell', { name: 'mp4', exact: true })).toBeVisible();
   await expect(page.getByText('100% of entrants', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'overview', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'overview', exact: true })).toHaveAttribute(
+  await page.getByRole('button', { name: 'Overview', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Overview', exact: true })).toHaveAttribute(
     'aria-current',
     'page',
   );
   await page.screenshot({ path: '../../tmp/dashboard-desktop.png', fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  await expect(shownProject(page)).toHaveText(name);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
@@ -310,8 +313,8 @@ test('reader sees only their project and signing out clears the session', async 
   await page.goto('./');
   await page.getByLabel('Access token').fill(issued.issueAccessKey.token);
   await page.getByRole('button', { name: 'Open dashboard' }).click();
-  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'settings', exact: true })).toHaveCount(0);
+  await expect(shownProject(page)).toHaveText(name);
+  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '+ New project' })).toHaveCount(0);
   await expect(page.getByLabel('Project', { exact: true }).locator('option')).toHaveCount(1);
   await page.getByRole('button', { name: 'Sign out' }).click();
@@ -345,14 +348,12 @@ test('protected project deep links survive login, reload and browser history', a
   await page.goto(`projects/${id}/retention`);
   await page.getByLabel('Access token').fill(root);
   await page.getByRole('button', { name: 'Open dashboard' }).click();
-  await expect(
-    page.getByRole('heading', { name: 'Deep-linked project', exact: true }),
-  ).toBeVisible();
+  await expect(shownProject(page)).toHaveText('Deep-linked project');
   await expect(page.getByRole('heading', { name: 'Cohort retention', exact: true })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/projects/${id}/retention$`));
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Cohort retention', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'overview', exact: true }).click();
+  await page.getByRole('button', { name: 'Overview', exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/projects/${id}/overview$`));
   await page.goBack();
   await expect(page.getByRole('heading', { name: 'Cohort retention', exact: true })).toBeVisible();
@@ -439,9 +440,7 @@ test('a project UUID in uppercase opens the same analytics report', async ({ pag
   await page.goto(`projects/${id.toUpperCase()}/retention`);
   await page.getByLabel('Access token').fill(root);
   await page.getByRole('button', { name: 'Open dashboard' }).click();
-  await expect(
-    page.getByRole('heading', { name: 'Uppercase project link', exact: true }),
-  ).toBeVisible();
+  await expect(shownProject(page)).toHaveText('Uppercase project link');
   await expect(page.getByRole('heading', { name: 'Cohort retention', exact: true })).toBeVisible();
 });
 
@@ -542,9 +541,9 @@ test('switching projects hides cached data and ignores a late previous-project r
     await page.getByRole('button', { name: 'Refresh reports', exact: true }).click();
     await ready;
     await page.getByLabel('Project', { exact: true }).selectOption(newId);
-    await expect(
-      page.getByRole('heading', { name: 'Current empty project', exact: true }),
-    ).toBeVisible();
+    // The picker shows the choice at once; the address proves the workspace followed it.
+    await expect(page).toHaveURL(new RegExp(`/projects/${newId}/funnels$`));
+    await expect(shownProject(page)).toHaveText('Current empty project');
     await expect(page.getByText('No funnels yet.', { exact: false })).toBeVisible();
     await expect(
       page.getByRole('heading', { name: 'Previous project funnel', exact: true }),
@@ -575,9 +574,7 @@ test('a late administrator response cannot enter a new reader session', async ({
   await page.goto(`projects/${oldId}/overview`);
   await page.getByLabel('Access token').fill(root);
   await page.getByRole('button', { name: 'Open dashboard' }).click();
-  await expect(
-    page.getByRole('heading', { name: 'Old session project', exact: true }),
-  ).toBeVisible();
+  await expect(shownProject(page)).toHaveText('Old session project');
   let release!: () => void;
   let captured!: () => void;
   const held = new Promise<void>((resolve) => {
@@ -603,15 +600,11 @@ test('a late administrator response cannot enter a new reader session', async ({
     await page.getByRole('button', { name: 'Sign out' }).click();
     await page.getByLabel('Access token').fill(data.issueAccessKey.token);
     await page.getByRole('button', { name: 'Open dashboard' }).click();
-    await expect(
-      page.getByRole('heading', { name: 'New reader session project', exact: true }),
-    ).toBeVisible();
+    await expect(shownProject(page)).toHaveText('New reader session project');
     release();
     await page.unrouteAll({ behavior: 'wait' });
     await expect(page.getByLabel('Project', { exact: true }).locator('option')).toHaveCount(1);
-    await expect(
-      page.getByRole('heading', { name: 'Old session project', exact: true }),
-    ).toHaveCount(0);
+    await expect(page.getByText('Old session project', { exact: true })).toHaveCount(0);
     await page.goto(`projects/${readerId}/settings`);
     await expect(
       page.getByRole('heading', { name: 'Project administrator access required.', exact: true }),

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { createMutation } from 'cachebay/svelte';
-  import { Button } from '../ui/index';
+  import { Button, Panel } from '../ui/index';
   import { createAction } from '../ui/action.svelte';
   import { dataOrThrow } from '../graphql/errors';
   import type { DestinationCreator } from '../types';
@@ -85,35 +85,30 @@
   }
 </script>
 
-{#if action.error}<p role="alert" class="cm-error">{action.error}</p>{/if}
-{#if saved}<p role="status" class="cm:rounded-lg cm:bg-brand-light cm:p-4 cm:text-sm cm:text-brand">
-    {saved}
-  </p>{/if}
-<fieldset disabled={action.busy}>
-  <section class="cm-surface cm:p-6">
-    <h2>Destinations</h2>
-    <p class="cm:mt-1 cm:text-sm cm:text-muted">
-      Forward sanitized events to Mixpanel. {createDestination
-        ? 'Credentials are stored encrypted for this project.'
-        : 'Credentials are read from the server environment.'}
-    </p>
-    {#each destinations as destination}<div
-        class="cm:mt-4 cm:flex cm:items-center cm:justify-between cm:rounded-lg cm:bg-canvas cm:p-4"
-      >
-        <div>
-          <h3>{destination.name}</h3>
-          <p class="cm:mt-1 cm:text-xs cm:text-muted">{destination.kind}</p>
-        </div>
-        <Button
-          variant="ghost"
-          disabled={action.busy}
-          onclick={() => removeDestination(destination.id)}>Remove</Button
+<Panel
+  title="Destinations"
+  note="Forward sanitized events to Mixpanel. {createDestination
+    ? 'Credentials are stored encrypted for this project.'
+    : 'Credentials are read from the server environment.'}"
+>
+  {#if destinations.length}<ul class="cm:border-t cm:border-line">
+      {#each destinations as destination (destination.id)}<li
+          class="cm:flex cm:items-center cm:justify-between cm:gap-3 cm:border-b cm:border-line cm:px-5 cm:py-2"
         >
-      </div>{/each}
-    <form
-      onsubmit={addDestination}
-      class="cm:mt-5 cm:grid cm:gap-4 cm:sm:grid-cols-2 cm:lg:grid-cols-3"
-    >
+          <span
+            ><span class="cm:font-medium">{destination.name}</span>
+            <span class="cm:text-muted">· {destination.kind}</span></span
+          ><Button
+            variant="danger-ghost"
+            size="sm"
+            disabled={action.busy}
+            onclick={() => removeDestination(destination.id)}>Remove</Button
+          >
+        </li>{/each}
+    </ul>{/if}
+  <form onsubmit={addDestination} class="cm-panel-body {destinations.length ? 'cm:pt-4' : ''}">
+    {#if action.error}<p role="alert" class="cm-error cm:mb-4">{action.error}</p>{/if}
+    <fieldset disabled={action.busy} class="cm:grid cm:gap-4 cm:sm:grid-cols-2 cm:lg:grid-cols-3">
       <label>Destination name<input bind:value={destinationName} required /></label><label
         >Mixpanel project ID<input bind:value={mixpanelId} required pattern="[0-9]+" /></label
       ><label
@@ -135,12 +130,26 @@
             required
             autocomplete="new-password"
           /></label
-        >{:else}<label
-          >Username environment variable<input bind:value={usernameEnv} required /></label
-        ><label>Secret environment variable<input bind:value={secretEnv} required /></label>{/if}
-      <div class="cm:flex cm:items-end">
+        >{:else}<!-- The variable names are long; they get a row of their own. -->
+        <div class="cm:grid cm:gap-4 cm:sm:col-span-2 cm:sm:grid-cols-2 cm:lg:col-span-3">
+          <label
+            >Username environment variable<input
+              bind:value={usernameEnv}
+              required
+              class="cm:font-mono cm:text-xs"
+            /></label
+          ><label
+            >Secret environment variable<input
+              bind:value={secretEnv}
+              required
+              class="cm:font-mono cm:text-xs"
+            /></label
+          >
+        </div>{/if}
+      <div class="cm:flex cm:items-center cm:gap-3 cm:sm:col-span-2 cm:lg:col-span-3">
         <Button type="submit" disabled={action.busy}>Save destination</Button>
+        {#if saved}<p role="status" class="cm-notice">{saved}</p>{/if}
       </div>
-    </form>
-  </section>
-</fieldset>
+    </fieldset>
+  </form>
+</Panel>

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createMutation } from 'cachebay/svelte';
-  import { Button } from '../ui/index';
+  import { Button, Panel } from '../ui/index';
   import { createAction } from '../ui/action.svelte';
   import { dataOrThrow } from '../graphql/errors';
   import IssuedKey from './IssuedKey.svelte';
@@ -79,6 +79,14 @@
   }
 </script>
 
+{#snippet status(revokedAt: unknown)}<span
+    class="cm:inline-flex cm:items-center cm:gap-1.5 {revokedAt ? 'cm:text-muted' : ''}"
+    ><span
+      aria-hidden="true"
+      class="cm:size-1.5 cm:rounded-full {revokedAt ? 'cm:bg-line' : 'cm:bg-brand'}"
+    ></span>{revokedAt ? 'Revoked' : 'Active'}</span
+  >{/snippet}
+
 {#if action.error}<p role="alert" class="cm-error">{action.error}</p>{/if}
 {#if issued}<IssuedKey
     value={issued}
@@ -86,42 +94,41 @@
       issued = '';
     }}
   />{/if}
-<fieldset disabled={action.busy} class="cm:grid cm:gap-6">
-  <section class="cm-surface cm:p-6">
-    <h2>Event sources</h2>
-    <p class="cm:mt-1 cm:text-sm cm:text-muted">Give each application its own write key.</p>
-    <form
-      onsubmit={createWrite}
-      class="cm:my-5 cm:grid cm:items-end cm:gap-3 cm:sm:grid-cols-[1fr_auto]"
-    >
-      <label class="cm:flex-1"
+<fieldset disabled={action.busy} class="cm:grid cm:gap-4">
+  <Panel title="Event sources" note="Give each application its own write key.">
+    <form onsubmit={createWrite} class="cm-panel-body cm:flex cm:flex-wrap cm:items-end cm:gap-2">
+      <label class="cm:min-w-48 cm:flex-1"
         >Source name<input bind:value={source} placeholder="ios" required maxlength="200" /></label
       ><Button type="submit" disabled={action.busy}>Create write key</Button>
     </form>
-    {#if data.writeKeys.length}<table>
-        <thead><tr><th>Source</th><th>Status</th><th></th></tr></thead><tbody
-          >{#each data.writeKeys as key}<tr
-              ><td class="cm:font-medium">{key.source}</td><td class="cm:text-muted"
-                >{key.revokedAt ? 'Revoked' : 'Active'}</td
-              ><td class="cm:text-right"
-                >{#if !key.revokedAt}<Button
-                    variant="ghost"
-                    disabled={action.busy}
-                    onclick={() => revoke('write', key.id)}>Revoke</Button
-                  >{/if}</td
-              ></tr
-            >{/each}</tbody
-        >
-      </table>{/if}
-  </section>
-  {#if allowAccessKeys}<section class="cm-surface cm:p-6">
-      <h2>Project access</h2>
-      <p class="cm:mt-1 cm:text-sm cm:text-muted">
-        Reader keys can view reports. Admin keys can manage this project.
-      </p>
+    {#if data.writeKeys.length}<div class="cm-flush">
+        <table>
+          <thead
+            ><tr><th>Source</th><th>Status</th><th><span class="cm:sr-only">Actions</span></th></tr
+            ></thead
+          ><tbody
+            >{#each data.writeKeys as key (key.id)}<tr
+                ><td class="cm:font-medium">{key.source}</td><td>{@render status(key.revokedAt)}</td
+                ><td class="cm:text-right"
+                  >{#if !key.revokedAt}<Button
+                      variant="danger-ghost"
+                      size="sm"
+                      disabled={action.busy}
+                      onclick={() => revoke('write', key.id)}>Revoke</Button
+                    >{/if}</td
+                ></tr
+              >{/each}</tbody
+          >
+        </table>
+      </div>{/if}
+  </Panel>
+  {#if allowAccessKeys}<Panel
+      title="Project access"
+      note="Reader keys can view reports. Admin keys can manage this project."
+    >
       <form
         onsubmit={createAccess}
-        class="cm:my-5 cm:grid cm:items-end cm:gap-3 cm:sm:grid-cols-[1fr_10rem_auto]"
+        class="cm-panel-body cm:grid cm:items-end cm:gap-2 cm:sm:grid-cols-[1fr_10rem_auto]"
       >
         <label>Key name<input bind:value={accessName} placeholder="Product team" required /></label
         ><label
@@ -130,21 +137,29 @@
           ></label
         ><Button type="submit" disabled={action.busy}>Create access key</Button>
       </form>
-      {#if data.accessKeys.length}<table>
-          <thead><tr><th>Name</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody
-            >{#each data.accessKeys as key}<tr
-                ><td class="cm:font-medium">{key.name}</td><td class="cm:text-muted"
-                  >{key.role.toLowerCase()}</td
-                ><td class="cm:text-muted">{key.revokedAt ? 'Revoked' : 'Active'}</td><td
-                  class="cm:text-right"
-                  >{#if !key.revokedAt}<Button
-                      variant="ghost"
-                      disabled={action.busy}
-                      onclick={() => revoke('access', key.id)}>Revoke</Button
-                    >{/if}</td
+      {#if data.accessKeys.length}<div class="cm-flush">
+          <table>
+            <thead
+              ><tr
+                ><th>Name</th><th>Role</th><th>Status</th><th
+                  ><span class="cm:sr-only">Actions</span></th
                 ></tr
-              >{/each}</tbody
-          >
-        </table>{/if}
-    </section>{/if}
+              ></thead
+            ><tbody
+              >{#each data.accessKeys as key (key.id)}<tr
+                  ><td class="cm:font-medium">{key.name}</td><td class="cm:text-muted cm:capitalize"
+                    >{key.role.toLowerCase()}</td
+                  ><td>{@render status(key.revokedAt)}</td><td class="cm:text-right"
+                    >{#if !key.revokedAt}<Button
+                        variant="danger-ghost"
+                        size="sm"
+                        disabled={action.busy}
+                        onclick={() => revoke('access', key.id)}>Revoke</Button
+                      >{/if}</td
+                  ></tr
+                >{/each}</tbody
+            >
+          </table>
+        </div>{/if}
+    </Panel>{/if}
 </fieldset>

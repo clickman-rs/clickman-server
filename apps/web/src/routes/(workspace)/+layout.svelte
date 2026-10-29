@@ -46,7 +46,10 @@
           </div>
         </div>
       </header>
-      <main>{@render children()}</main>
+      <main>
+        <h1 class="visually-hidden">Analytics</h1>
+        {@render children()}
+      </main>
     </SessionProvider>{/key}{/if}
 
 <style>
@@ -103,6 +106,15 @@
     max-width: 80rem;
     margin: auto;
     padding: 2rem 1.5rem;
+  }
+  /* The page's heading for assistive technology; the workspace shows the project itself. */
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   @media (max-width: 640px) {
     .tagline {

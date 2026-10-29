@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createQuery, createMutation } from 'cachebay/svelte';
-  import { Button } from '../ui/index';
+  import { Button, Panel } from '../ui/index';
   import type { createAction } from '../ui/action.svelte';
   import { pollVisible } from '../graphql/poll.svelte';
   import {
@@ -32,6 +32,7 @@
     action: ReturnType<typeof createAction>;
     createWebhook?: WebhookCreator;
   } = $props();
+  const uid = $props.id();
   let notice = $state('');
   const hooks = createQuery<WebhooksQuery, WebhooksQueryVariables>({
     query: WebhooksDocument,
@@ -119,91 +120,110 @@
   }
 </script>
 
-{#if notice}<p role="alert" class="cm-error cm:mt-4">{notice}</p>{/if}
-<section class="cm-surface cm:mt-6 cm:p-6">
-  <h2>Webhooks and Zapier</h2>
-  <p class="cm:mt-1 cm:text-sm cm:text-muted">
-    Connect a receiver or Zapier Catch Hook to a segment entry.
-  </p>
-  <form onsubmit={submitHook} class="cm:mt-5">
-    <fieldset disabled={action.busy || !segments.length} class="cm:grid cm:gap-4 cm:sm:grid-cols-2">
-      <label
-        >Segment<select bind:value={hookSegment} required
-          ><option value="">Select a segment</option>{#each segments as segment}<option
-              value={segment.id}>{segment.name}</option
-            >{/each}</select
-        ></label
-      >
-      <label>Webhook name<input bind:value={hookName} required maxlength="100" /></label>
-      <label
-        >Receiver<select bind:value={hookKind}
-          ><option value="webhook">Webhook</option><option value="zapier">Zapier Catch Hook</option
-          ></select
-        ></label
-      >
-      <label
-        >Endpoint URL<input
-          type="url"
-          bind:value={hookUrl}
-          required
-          placeholder="https://…"
-        /></label
-      >
-      <label class="cm:sm:col-span-2"
-        >{createWebhook ? 'Signing secret' : 'Signing secret environment reference'}<input
-          type={createWebhook ? 'password' : 'text'}
-          bind:value={signing}
-          required
-          minlength={createWebhook ? 16 : 1}
-          autocomplete="off"
-          placeholder={createWebhook
-            ? 'At least 16 bytes'
-            : `CLICKMAN_${projectId.replaceAll('-', '').toUpperCase()}_WEBHOOK_SIGNING`}
-        /></label
-      >
-      <p class="cm:text-xs cm:text-muted cm:sm:col-span-2">
-        Receivers get a stable X-Clickman-Event-Id and an HMAC signature. Delivery is at least once;
-        use the event ID to deduplicate.{#if !createWebhook}
-          Set the referenced secret on your worker.{/if}
-      </p>
-      <div><Button type="submit">Add webhook</Button></div>
-    </fieldset>
-  </form>
-  {#if hooks.error}<p role="alert" class="cm-error cm:mt-4">{errorMessage(hooks.error)}</p>{/if}
-  {#each webhooks as hook}<div
-      class="cm:mt-4 cm:flex cm:items-center cm:justify-between cm:border-t cm:border-line cm:pt-4"
-    >
-      <span>{hook.name} · {hook.kind} · {hook.enabled ? 'Active' : 'Paused'}</span><Button
-        variant="danger"
-        disabled={action.busy}
-        onclick={() => deleteHook(hook.id)}>Remove</Button
-      >
-    </div>{/each}
-</section>
-<section class="cm-surface cm:mt-6 cm:p-6">
-  <h2>Delivery log</h2>
-  <div class="cm:mt-4 cm:overflow-x-auto">
-    <table>
-      <thead
-        ><tr><th>Event</th><th>Status</th><th>Attempts</th><th>Response</th><th>Actions</th></tr
-        ></thead
-      ><tbody
-        >{#each logs as log}<tr
-            ><td class="cm:text-xs">{log.entryId}</td><td>{log.status}</td><td>{log.attempts}</td
-            ><td
-              >{log.lastStatus ?? '—'}{#if log.lastError}<span
-                  class="cm:block cm:text-xs cm:text-muted">{log.lastError}</span
-                >{/if}</td
-            ><td
-              ><Button
-                variant="ghost"
-                disabled={action.busy || log.status === 'canceled'}
-                onclick={() => retry(log.id)}>Replay</Button
-              ></td
-            ></tr
-          >{/each}</tbody
-      >
-    </table>
-    {#if !logs.length}<p class="cm:mt-3 cm:text-sm cm:text-muted">No delivery attempts yet.</p>{/if}
-  </div>
-</section>
+{#if notice}<p role="alert" class="cm-error">{notice}</p>{/if}
+<Panel
+  title="Webhooks and Zapier"
+  note="Send each segment entry to a receiver or a Zapier Catch Hook."
+>
+  {#if hooks.error}<p role="alert" class="cm-error cm:mx-5 cm:mb-4">
+      {errorMessage(hooks.error)}
+    </p>{/if}
+  {#if webhooks.length}<ul class="cm:border-t cm:border-line">
+      {#each webhooks as hook (hook.id)}<li
+          class="cm:flex cm:items-center cm:justify-between cm:gap-3 cm:border-b cm:border-line cm:px-5 cm:py-2"
+        >
+          <span>{hook.name} · {hook.kind} · {hook.enabled ? 'Active' : 'Paused'}</span><Button
+            variant="danger-ghost"
+            size="sm"
+            disabled={action.busy}
+            onclick={() => deleteHook(hook.id)}>Remove</Button
+          >
+        </li>{/each}
+    </ul>{/if}
+  {#if segments.length}
+    <form onsubmit={submitHook} class="cm-panel-body {webhooks.length ? 'cm:pt-4' : ''}">
+      <fieldset disabled={action.busy} class="cm:grid cm:gap-4 cm:sm:grid-cols-2">
+        <label
+          >Segment<select bind:value={hookSegment} required
+            ><option value="">Select a segment</option
+            >{#each segments as segment (segment.id)}<option value={segment.id}
+                >{segment.name}</option
+              >{/each}</select
+          ></label
+        >
+        <label>Webhook name<input bind:value={hookName} required maxlength="100" /></label>
+        <label
+          >Receiver<select bind:value={hookKind}
+            ><option value="webhook">Webhook</option><option value="zapier"
+              >Zapier Catch Hook</option
+            ></select
+          ></label
+        >
+        <label
+          >Endpoint URL<input
+            type="url"
+            bind:value={hookUrl}
+            required
+            placeholder="https://…"
+          /></label
+        >
+        <div class="cm:grid cm:gap-1.5 cm:sm:col-span-2">
+          <label
+            >{createWebhook ? 'Signing secret' : 'Signing secret environment reference'}<input
+              type={createWebhook ? 'password' : 'text'}
+              bind:value={signing}
+              required
+              minlength={createWebhook ? 16 : 1}
+              autocomplete="off"
+              aria-describedby="{uid}-signing"
+              placeholder={createWebhook
+                ? 'At least 16 bytes'
+                : `CLICKMAN_${projectId.replaceAll('-', '').toUpperCase()}_WEBHOOK_SIGNING`}
+            /></label
+          >
+          <p id="{uid}-signing" class="cm:text-xs cm:text-muted">
+            {createWebhook
+              ? 'Receivers get a stable X-Clickman-Event-Id and an HMAC signature. Delivery is at least once; use the event ID to deduplicate.'
+              : 'Receivers get a stable X-Clickman-Event-Id and an HMAC signature. Delivery is at least once; use the event ID to deduplicate. Set the referenced secret on your worker.'}
+          </p>
+        </div>
+        <div><Button type="submit">Add webhook</Button></div>
+      </fieldset>
+    </form>
+  {:else}<p class="cm-panel-body cm:text-muted">
+      Create a segment first: a webhook fires when someone enters it.
+    </p>{/if}
+</Panel>
+{#if webhooks.length || logs.length}<Panel title="Delivery log">
+    <div class="cm-flush">
+      <table>
+        <thead
+          ><tr
+            ><th>Event</th><th>Status</th><th class="cm:text-right">Attempts</th><th>Response</th
+            ><th><span class="cm:sr-only">Actions</span></th></tr
+          ></thead
+        ><tbody
+          >{#each logs as log (log.id)}<tr
+              ><td class="cm:font-mono cm:text-xs">{log.entryId}</td><td>{log.status}</td><td
+                class="cm:text-right">{log.attempts}</td
+              ><td
+                >{log.lastStatus ?? '—'}{#if log.lastError}<span
+                    class="cm:block cm:text-xs cm:text-muted">{log.lastError}</span
+                  >{/if}</td
+              ><td class="cm:text-right"
+                ><Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={action.busy || log.status === 'canceled'}
+                  onclick={() => retry(log.id)}>Replay</Button
+                ></td
+              ></tr
+            >{:else}<tr
+              ><td colspan="5" class="cm:py-6 cm:text-center cm:text-muted"
+                >No delivery attempts yet.</td
+              ></tr
+            >{/each}</tbody
+        >
+      </table>
+    </div>
+  </Panel>{/if}
