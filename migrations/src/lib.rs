@@ -33,9 +33,19 @@ impl MigrationTrait for WriteKeyCopies {
         Ok(())
     }
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        manager
-            .get_connection()
-            .execute_unprepared("ALTER TABLE clickman_write_keys DROP COLUMN sealed_token")
+        let db = manager.get_connection();
+        db.execute_unprepared("LOCK TABLE clickman_write_keys IN ACCESS EXCLUSIVE MODE")
+            .await?;
+        let row = db.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT EXISTS(SELECT 1 FROM clickman_write_keys WHERE sealed_token IS NOT NULL) AS copies"
+        )).await?.expect("write key copy count");
+        if row.try_get::<bool>("", "copies")? {
+            return Err(DbErr::Custom(
+                "stored write key copies must be cleared before rollback".into(),
+            ));
+        }
+        db.execute_unprepared("ALTER TABLE clickman_write_keys DROP COLUMN sealed_token")
             .await?;
         Ok(())
     }
