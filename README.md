@@ -53,6 +53,10 @@ GraphQL contract without a database connection.
 ## Connect an SDK
 
 The server accepts the [v1 batch protocol](docs/PROTOCOL.md) at `POST /v1/batch`.
+In Settings, **Issue replacement** creates a second working key for the same source. Ship it to clients before revoking the old key. Revoked keys stay in the source’s collapsed history. **Show key** retrieves an active ingestion token for a project administrator. **Restore copy** verifies a previously issued token against its digest. Project access tokens are shown only at issuance.
+
+The API encrypts ingestion tokens with a key derived from `CLICKMAN_WRITE_KEY_ENCRYPTION_KEY` (at least 32 bytes), or from `CLICKMAN_ADMIN_TOKEN` when the dedicated secret is absent. Keep the secret stable across releases. Changing it preserves ingestion and requires restoring copies from known tokens or issuing replacements. Embedded hosts enable this with `Storage::with_write_key_secret` and retain it in transaction-scoped storage through `in_transaction`.
+
 A source write key chooses the project and authorizes ingestion only; it cannot
 open the dashboard or GraphQL API.
 

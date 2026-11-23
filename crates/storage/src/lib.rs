@@ -8,6 +8,7 @@ mod keys;
 mod observations;
 mod segments;
 mod webhooks;
+mod write_key_cipher;
 pub use observations::ObservationQuery;
 pub use segments::SavedSegment;
 pub use webhooks::{Webhook, WebhookDelivery, WebhookLog};
@@ -56,6 +57,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Clone)]
 pub struct MetadataStore {
     db: Connection,
+    write_key_cipher: Option<Arc<write_key_cipher::Cipher>>,
 }
 
 impl MetadataStore {
@@ -75,6 +77,7 @@ impl MetadataStore {
             .sqlx_logging(false)
             .connect_timeout(std::time::Duration::from_secs(10));
         Ok(Self {
+            write_key_cipher: None,
             db: Connection::Pool(Database::connect(options).await?),
         })
     }
@@ -83,6 +86,7 @@ impl MetadataStore {
             return Err(Error::Invalid("Clickman requires PostgreSQL".into()));
         }
         Ok(Self {
+            write_key_cipher: None,
             db: Connection::Pool(db),
         })
     }
@@ -96,6 +100,7 @@ impl MetadataStore {
             return Err(Error::Invalid("Clickman requires PostgreSQL".into()));
         }
         Ok(Self {
+            write_key_cipher: None,
             db: Connection::Transaction(tx),
         })
     }
@@ -163,9 +168,17 @@ impl Storage {
     }
     pub fn in_transaction(&self, tx: Arc<DatabaseTransaction>) -> Result<Self> {
         Ok(Self {
-            metadata: MetadataStore::from_transaction(tx)?,
+            metadata: MetadataStore {
+                write_key_cipher: self.metadata.write_key_cipher.clone(),
+                ..MetadataStore::from_transaction(tx)?
+            },
             adapter: self.adapter.clone(),
         })
+    }
+    /// Enables repeat copying of public ingestion tokens for project admins.
+    pub fn with_write_key_secret(mut self, secret: &[u8]) -> Result<Self> {
+        self.metadata.write_key_cipher = Some(Arc::new(write_key_cipher::Cipher::new(secret)?));
+        Ok(self)
     }
     pub fn with_analytics_adapter(mut self, adapter: Arc<dyn AnalyticsAdapter>) -> Self {
         self.adapter = adapter;

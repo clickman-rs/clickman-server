@@ -12,7 +12,32 @@ impl MigratorTrait for Migrator {
             Box::new(Identities),
             Box::new(Segments),
             Box::new(ActorActivity),
+            Box::new(WriteKeyCopies),
         ]
+    }
+}
+
+struct WriteKeyCopies;
+impl MigrationName for WriteKeyCopies {
+    fn name(&self) -> &str {
+        "m20261123_000006_write_key_copies"
+    }
+}
+#[async_trait::async_trait]
+impl MigrationTrait for WriteKeyCopies {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute_unprepared("ALTER TABLE clickman_write_keys ADD COLUMN sealed_token bytea")
+            .await?;
+        Ok(())
+    }
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute_unprepared("ALTER TABLE clickman_write_keys DROP COLUMN sealed_token")
+            .await?;
+        Ok(())
     }
 }
 

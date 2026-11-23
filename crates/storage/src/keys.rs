@@ -11,6 +11,8 @@ use uuid::Uuid;
 pub struct WriteKey {
     pub id: Uuid,
     pub source: String,
+    pub created_at: DateTime<Utc>,
+    pub has_copy: bool,
     pub revoked_at: Option<DateTime<Utc>>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -20,7 +22,7 @@ pub struct AccessKey {
     pub role: Role,
     pub revoked_at: Option<DateTime<Utc>>,
 }
-/// The token is returned exactly once, separately from project/key records.
+/// Tokens are returned separately from project and key metadata.
 pub struct IssuedKey {
     pub id: Uuid,
     pub token: String,
@@ -41,6 +43,10 @@ fn role(value: &str) -> Result<Role> {
 }
 
 impl MetadataStore {
+    pub fn can_copy_write_keys(&self) -> bool {
+        self.write_key_cipher.is_some()
+    }
+
     pub async fn issue_write_key(&self, project: Uuid, source: &str) -> Result<IssuedKey> {
         crate::management::label(source)?;
         let id = Uuid::new_v4();
@@ -49,6 +55,11 @@ impl MetadataStore {
             id: Set(id),
             project_id: Set(project),
             source: Set(source.into()),
+            sealed_token: Set(self
+                .write_key_cipher
+                .as_ref()
+                .map(|cipher| cipher.seal(project, id, &token))
+                .transpose()?),
             digest: Set(digest(&token)),
             ..Default::default()
         }
@@ -68,13 +79,59 @@ impl MetadataStore {
             .map(|key| WriteKey {
                 id: key.id,
                 source: key.source,
+                created_at: key.created_at,
+                has_copy: self.write_key_cipher.is_some() && key.sealed_token.is_some(),
                 revoked_at: key.revoked_at,
             })
             .collect())
     }
 
+    pub async fn reveal_write_key(&self, project: Uuid, id: Uuid) -> Result<Option<String>> {
+        let key = write_key::Entity::find_by_id(id)
+            .filter(write_key::Column::ProjectId.eq(project))
+            .filter(write_key::Column::RevokedAt.is_null())
+            .one(&self.db)
+            .await?;
+        let Some(envelope) = key.and_then(|key| key.sealed_token) else {
+            return Ok(None);
+        };
+        self.write_key_cipher
+            .as_ref()
+            .ok_or_else(|| Error::Invalid("write key copying is disabled".into()))?
+            .open(project, id, &envelope)
+            .map(Some)
+    }
+
+    /// Recreate the encrypted copy only when the supplied token already matches this active key.
+    pub async fn remember_write_key(&self, project: Uuid, id: Uuid, token: &str) -> Result<bool> {
+        if !token
+            .strip_prefix("cmw_")
+            .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|c| c.is_ascii_hexdigit()))
+        {
+            return Err(Error::Invalid("invalid write key format".into()));
+        }
+        let cipher = self
+            .write_key_cipher
+            .as_ref()
+            .ok_or_else(|| Error::Invalid("write key copying is disabled".into()))?;
+        Ok(write_key::Entity::update_many()
+            .col_expr(
+                write_key::Column::SealedToken,
+                Expr::value(cipher.seal(project, id, token)?),
+            )
+            .filter(write_key::Column::ProjectId.eq(project))
+            .filter(write_key::Column::Id.eq(id))
+            .filter(write_key::Column::RevokedAt.is_null())
+            .filter(write_key::Column::Digest.eq(digest(token)))
+            .exec(&self.db)
+            .await?
+            .rows_affected
+            == 1)
+    }
+
     pub async fn revoke_write_key(&self, project: Uuid, id: Uuid) -> Result<bool> {
         Ok(write_key::Entity::update_many()
+            .col_expr(write_key::Column::SealedToken, Expr::value(None::<Vec<u8>>))
             .col_expr(write_key::Column::RevokedAt, Expr::current_timestamp())
             .filter(write_key::Column::ProjectId.eq(project))
             .filter(write_key::Column::Id.eq(id))

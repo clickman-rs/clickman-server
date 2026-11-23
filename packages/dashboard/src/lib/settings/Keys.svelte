@@ -7,6 +7,12 @@
   import {
     IssueWriteKeyDocument,
     IssueAccessKeyDocument,
+    RevealWriteKeyDocument,
+    RememberWriteKeyDocument,
+    type RevealWriteKeyMutation,
+    type RevealWriteKeyMutationVariables,
+    type RememberWriteKeyMutation,
+    type RememberWriteKeyMutationVariables,
     RevokeWriteKeyDocument,
     RevokeAccessKeyDocument,
     type IssueWriteKeyMutation,
@@ -44,18 +50,60 @@
   const revokeAccess = createMutation<RevokeAccessKeyMutation, RevokeAccessKeyMutationVariables>({
     query: RevokeAccessKeyDocument,
   });
+  const reveal = createMutation<RevealWriteKeyMutation, RevealWriteKeyMutationVariables>({
+    query: RevealWriteKeyDocument,
+  });
+  const remember = createMutation<RememberWriteKeyMutation, RememberWriteKeyMutationVariables>({
+    query: RememberWriteKeyDocument,
+  });
+  type WriteKey = ProjectAdminQuery['project']['writeKeys'][number];
+  const sources = $derived.by(() => {
+    const groups = new Map<string, { active: WriteKey[]; revoked: WriteKey[] }>();
+    for (const key of [...data.writeKeys].reverse()) {
+      const group = groups.get(key.source) ?? { active: [], revoked: [] };
+      group[key.revokedAt ? 'revoked' : 'active'].push(key);
+      groups.set(key.source, group);
+    }
+    return groups;
+  });
+  let restoring = $state('');
+  let original = $state('');
+  let confirmRevoke = $state('');
   let source = $state('');
   let accessName = $state('');
   let role = $state<ProjectRole>('READER');
   let issued = $state('');
   function createWrite(event: SubmitEvent) {
     event.preventDefault();
+    issue(source);
+  }
+  function issue(name: string) {
     void action.run(async () => {
       const result = dataOrThrow<IssueWriteKeyMutation>(
-        await issueWrite.execute({ projectId, source }),
+        await issueWrite.execute({ projectId, source: name }),
       );
       issued = result.issueWriteKey.token;
       source = '';
+      await onrefresh();
+    });
+  }
+  function show(id: string) {
+    void action.run(async () => {
+      const { revealWriteKey } = dataOrThrow<RevealWriteKeyMutation>(
+        await reveal.execute({ projectId, id }),
+      );
+      if (!revealWriteKey) throw new Error('This key is no longer available.');
+      issued = revealWriteKey;
+    });
+  }
+  function restore(event: SubmitEvent, id: string) {
+    event.preventDefault();
+    void action.run(async () => {
+      const result = dataOrThrow<RememberWriteKeyMutation>(
+        await remember.execute({ projectId, id, token: original.trim() }),
+      );
+      if (!result.rememberWriteKey) throw new Error('The token does not match this active key.');
+      original = restoring = '';
       await onrefresh();
     });
   }
@@ -72,8 +120,10 @@
   }
   function revoke(kind: 'write' | 'access', id: string) {
     void action.run(async () => {
-      if (kind === 'write') dataOrThrow(await revokeWrite.execute({ projectId, id }));
-      else dataOrThrow(await revokeAccess.execute({ projectId, id }));
+      if (kind === 'write') {
+        dataOrThrow(await revokeWrite.execute({ projectId, id }));
+        issued = confirmRevoke = '';
+      } else dataOrThrow(await revokeAccess.execute({ projectId, id }));
       await onrefresh();
     });
   }
@@ -90,6 +140,7 @@
 {#if action.error}<p role="alert" class="cm-error">{action.error}</p>{/if}
 {#if issued}<IssuedKey
     value={issued}
+    repeatable={issued.startsWith('cmw_') && data.writeKeyCopiesEnabled}
     ondismiss={() => {
       issued = '';
     }}
@@ -101,26 +152,84 @@
         >Source name<input bind:value={source} placeholder="ios" required maxlength="200" /></label
       ><Button type="submit" disabled={action.busy}>Create write key</Button>
     </form>
-    {#if data.writeKeys.length}<div class="cm-flush">
-        <table>
-          <thead
-            ><tr><th>Source</th><th>Status</th><th><span class="cm:sr-only">Actions</span></th></tr
-            ></thead
-          ><tbody
-            >{#each data.writeKeys as key (key.id)}<tr
-                ><td class="cm:font-medium">{key.source}</td><td>{@render status(key.revokedAt)}</td
-                ><td class="cm:text-right"
-                  >{#if !key.revokedAt}<Button
-                      variant="danger-ghost"
-                      size="sm"
-                      disabled={action.busy}
-                      onclick={() => revoke('write', key.id)}>Revoke</Button
-                    >{/if}</td
-                ></tr
-              >{/each}</tbody
+    {#each sources as [name, group] (name)}
+      <section aria-label={name} class="cm-panel-body cm:grid cm:gap-2 cm:border-t cm:border-line">
+        <div class="cm:flex cm:flex-wrap cm:items-center cm:justify-between cm:gap-2">
+          <h3>{name}</h3>
+          <Button size="sm" variant="secondary" onclick={() => issue(name)}
+            >Issue replacement</Button
           >
-        </table>
-      </div>{/if}
+        </div>
+        {#each group.active as key (key.id)}
+          <div class="cm:flex cm:flex-wrap cm:items-center cm:gap-2">
+            {@render status(null)} <code>{key.id.slice(0, 8)}</code>
+            <time datetime={key.createdAt}>{new Date(key.createdAt).toLocaleDateString()}</time>
+            {#if key.hasCopy}
+              <Button variant="ghost" size="sm" onclick={() => show(key.id)}>Show key</Button>
+            {:else if data.writeKeyCopiesEnabled}
+              <Button
+                variant="ghost"
+                size="sm"
+                onclick={() => {
+                  restoring = key.id;
+                  original = '';
+                }}>Restore copy</Button
+              >
+            {/if}
+            <Button
+              variant="danger-ghost"
+              size="sm"
+              onclick={() => {
+                confirmRevoke = key.id;
+              }}>Revoke</Button
+            >
+          </div>
+          {#if restoring === key.id}
+            <form
+              onsubmit={(event) => restore(event, key.id)}
+              class="cm:flex cm:flex-wrap cm:items-end cm:gap-2"
+            >
+              <label
+                >Existing write key<input
+                  bind:value={original}
+                  autocomplete="off"
+                  required
+                /></label
+              >
+              <Button type="submit">Save copy</Button>
+              <Button
+                variant="ghost"
+                onclick={() => {
+                  restoring = original = '';
+                }}>Cancel</Button
+              >
+            </form>
+          {/if}
+          {#if confirmRevoke === key.id}
+            <div>
+              <p>Apps using {name} key {key.id.slice(0, 8)} will stop sending events.</p>
+              <Button variant="danger-ghost" onclick={() => revoke('write', key.id)}
+                >Confirm revoke</Button
+              >
+              <Button
+                variant="ghost"
+                onclick={() => {
+                  confirmRevoke = '';
+                }}>Cancel</Button
+              >
+            </div>
+          {/if}
+        {/each}
+        {#if group.revoked.length}
+          <details>
+            <summary>Revoked keys ({group.revoked.length})</summary>
+            {#each group.revoked as key (key.id)}<p>
+                <code>{key.id.slice(0, 8)}</code> · {new Date(key.revokedAt!).toLocaleDateString()}
+              </p>{/each}
+          </details>
+        {/if}
+      </section>
+    {/each}
   </Panel>
   {#if allowAccessKeys}<Panel
       title="Project access"

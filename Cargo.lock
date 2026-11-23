@@ -917,6 +917,7 @@ dependencies = [
  "clickman-analytics",
  "clickman-migrations",
  "clickman-protocol",
+ "ring",
  "sea-orm",
  "sea-orm-migration",
  "serde",

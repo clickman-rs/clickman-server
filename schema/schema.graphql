@@ -45,6 +45,8 @@ type Mutation {
 	createProject(slug: String!, name: String!): Project!
 	updateSettings(projectId: UUID!, settings: JSON!): Project!
 	issueWriteKey(projectId: UUID!, source: String!): IssuedKey!
+	revealWriteKey(projectId: UUID!, id: UUID!): String
+	rememberWriteKey(projectId: UUID!, id: UUID!, token: String!): Boolean!
 	revokeWriteKey(projectId: UUID!, id: UUID!): Boolean!
 	issueAccessKey(projectId: UUID!, name: String!, role: ProjectRole!): IssuedKey!
 	revokeAccessKey(projectId: UUID!, id: UUID!): Boolean!
@@ -90,6 +92,7 @@ type Project {
 	canAdmin: Boolean!
 	reports(keys: [String!]): [Report!]!
 	funnels: [Funnel!]!
+	writeKeyCopiesEnabled: Boolean!
 	writeKeys: [WriteKey!]!
 	accessKeys: [AccessKey!]!
 	destinations: [Destination!]!
@@ -202,6 +205,8 @@ type WebhookLog {
 
 type WriteKey {
 	id: ID!
+	hasCopy: Boolean!
+	createdAt: DateTime!
 	source: String!
 	revokedAt: DateTime
 }

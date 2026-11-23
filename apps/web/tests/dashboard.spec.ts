@@ -363,6 +363,67 @@ test('protected project deep links survive login, reload and browser history', a
   await expect(page.getByRole('heading', { name: 'Cohort retention', exact: true })).toBeVisible();
 });
 
+test('a source keeps working during rotation and an admin can copy a key after reload', async ({
+  page,
+  request,
+}) => {
+  const projectId = await project(request, 'Rotation contract');
+  await page.goto(`projects/${projectId}/settings`);
+  await page.getByLabel('Access token').fill(root);
+  await page.getByRole('button', { name: 'Open dashboard' }).click();
+  await page.getByLabel('Source name').fill('desktop');
+  await page.getByRole('button', { name: 'Create write key' }).click();
+  const issued = page.getByLabel('New key');
+  await expect(issued).toHaveValue(/^cmw_/);
+  const original = await issued.inputValue();
+  const section = page.getByRole('region', { name: 'desktop', exact: true });
+  await section.getByRole('button', { name: 'Issue replacement' }).click();
+  await expect(issued).not.toHaveValue(original);
+  const replacement = await issued.inputValue();
+  const {
+    project: { writeKeys },
+  } = await rootGraphql(request, 'query($id:UUID!){project(id:$id){writeKeys{id hasCopy}}}', {
+    id: projectId,
+  });
+  expect(writeKeys.every((k: { hasCopy: boolean }) => k.hasCopy)).toBe(true);
+  const id = writeKeys[0].id;
+  await page.reload();
+  const row = section
+    .locator('div')
+    .filter({ has: page.getByText(id.slice(0, 8), { exact: true }) })
+    .last();
+  await row.getByRole('button', { name: 'Show key' }).click();
+  await expect(issued).toHaveValue(original);
+  const batch = {
+    sentAt: new Date().toISOString(),
+    batch: [
+      {
+        type: 'track',
+        event: 'rotated',
+        anonymousId: 'rotate-test',
+        messageId: crypto.randomUUID(),
+      },
+    ],
+  };
+  const ingest = (token: string) =>
+    request.post('v1/batch', { headers: { authorization: `Bearer ${token}` }, data: batch });
+  expect((await ingest(original)).ok()).toBe(true);
+  await row.getByRole('button', { name: 'Revoke', exact: true }).click();
+  await section.getByRole('button', { name: 'Confirm revoke' }).click();
+  await expect(section.getByText('Revoked keys (1)')).toBeVisible();
+  expect((await ingest(original)).ok()).toBe(false);
+  expect((await ingest(replacement)).ok()).toBe(true);
+  expect(
+    (
+      await rootGraphql(
+        request,
+        'mutation($p:UUID!,$id:UUID!){revealWriteKey(projectId:$p,id:$id)}',
+        { p: projectId, id },
+      )
+    ).revealWriteKey,
+  ).toBeNull();
+});
+
 test('key issuance locks its draft until the updated key list is loaded', async ({
   page,
   request,

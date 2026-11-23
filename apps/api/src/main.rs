@@ -35,6 +35,12 @@ async fn main() -> Result<()> {
     }
     let token =
         std::env::var("CLICKMAN_ADMIN_TOKEN").context("CLICKMAN_ADMIN_TOKEN is required")?;
+    let secret = match std::env::var("CLICKMAN_WRITE_KEY_ENCRYPTION_KEY") {
+        Ok(value) => value,
+        Err(std::env::VarError::NotPresent) => token.clone(),
+        Err(error) => return Err(error.into()),
+    };
+    let storage = storage.with_write_key_secret(secret.as_bytes())?;
     let authenticator = StandaloneAuthenticator::new(storage.clone(), &token)?;
     let trust_proxy = std::env::var("CLICKMAN_TRUST_PROXY_HEADERS").is_ok_and(|v| v == "1");
     let engine = Engine::new(storage)?

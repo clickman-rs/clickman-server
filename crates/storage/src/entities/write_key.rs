@@ -8,6 +8,7 @@ pub struct Model {
     pub project_id: Uuid,
     pub source: String,
     pub digest: String,
+    pub sealed_token: Option<Vec<u8>>,
     pub created_at: DateTimeUtc,
     pub revoked_at: Option<DateTimeUtc>,
 }

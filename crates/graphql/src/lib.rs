@@ -257,6 +257,10 @@ impl Project {
             })
             .collect())
     }
+    async fn write_key_copies_enabled(&self, ctx: &Context<'_>) -> async_graphql::Result<bool> {
+        self.admin(ctx)?;
+        Ok(store(ctx)?.can_copy_write_keys())
+    }
     async fn write_keys(&self, ctx: &Context<'_>) -> async_graphql::Result<Vec<WriteKey>> {
         self.admin(ctx)?;
         Ok(store(ctx)?
@@ -267,6 +271,8 @@ impl Project {
             .map(|k| WriteKey {
                 id: k.id.to_string().into(),
                 source: k.source,
+                created_at: k.created_at,
+                has_copy: k.has_copy,
                 revoked_at: k.revoked_at,
             })
             .collect())
@@ -406,6 +412,8 @@ pub struct Funnel {
 #[derive(SimpleObject)]
 pub struct WriteKey {
     pub id: ID,
+    pub has_copy: bool,
+    pub created_at: DateTime<Utc>,
     pub source: String,
     pub revoked_at: Option<DateTime<Utc>>,
 }
@@ -610,6 +618,31 @@ impl Mutation {
             .await
             .map_err(error)?
             .into())
+    }
+    async fn reveal_write_key(
+        &self,
+        ctx: &Context<'_>,
+        project_id: Uuid,
+        id: Uuid,
+    ) -> async_graphql::Result<Option<String>> {
+        admin(ctx, project_id)?;
+        store(ctx)?
+            .reveal_write_key(project_id, id)
+            .await
+            .map_err(error)
+    }
+    async fn remember_write_key(
+        &self,
+        ctx: &Context<'_>,
+        project_id: Uuid,
+        id: Uuid,
+        #[graphql(secret)] token: String,
+    ) -> async_graphql::Result<bool> {
+        admin(ctx, project_id)?;
+        store(ctx)?
+            .remember_write_key(project_id, id, &token)
+            .await
+            .map_err(error)
     }
     async fn revoke_write_key(
         &self,

@@ -1,6 +1,10 @@
 <script lang="ts">
   import { Button } from '../ui/index';
-  let { value, ondismiss }: { value: string; ondismiss: () => void } = $props();
+  let {
+    value,
+    repeatable,
+    ondismiss,
+  }: { value: string; repeatable: boolean; ondismiss: () => void } = $props();
   let copied = $state(false);
   let error = $state('');
   $effect(() => {
@@ -28,8 +32,8 @@
 <section class="cm:rounded-xl cm:border cm:border-brand/30 cm:bg-brand-light cm:px-5 cm:py-4">
   <div class="cm:mb-3 cm:flex cm:items-start cm:justify-between cm:gap-4">
     <div>
-      <h3>Copy your new key</h3>
-      <p class="cm-note">It is shown only once.</p>
+      <h3>{value.startsWith('cmw_') ? 'Source write key' : 'Copy your new access key'}</h3>
+      {#if !repeatable}<p class="cm-note">It is shown only once.</p>{/if}
     </div>
     <Button variant="ghost" size="sm" onclick={ondismiss}>Dismiss</Button>
   </div>

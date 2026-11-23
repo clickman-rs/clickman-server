@@ -13,8 +13,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let storage = Storage::connect(&std::env::var("DATABASE_URL")?, 10).await?;
     storage.migrate().await?;
     // Replace this authenticator with the host's cookies/JWT/session verifier.
-    let auth =
-        StandaloneAuthenticator::new(storage.clone(), &std::env::var("CLICKMAN_ADMIN_TOKEN")?)?;
+    let token = std::env::var("CLICKMAN_ADMIN_TOKEN")?;
+    let storage = storage.with_write_key_secret(token.as_bytes())?;
+    let auth = StandaloneAuthenticator::new(storage.clone(), &token)?;
     let engine = Engine::new(storage)?.with_authenticator(Arc::new(auth));
     let app = Router::new()
         .route(

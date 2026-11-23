@@ -54,6 +54,7 @@ impl AnalyticsAdapter for Probe {
 async fn supplied_backend_owns_analytics_and_its_failure_is_propagated() {
     // No database: any accidental PostgreSQL execution fails this contract test.
     let metadata = MetadataStore {
+        write_key_cipher: None,
         db: Connection::Pool(MockDatabase::new(DbBackend::Postgres).into_connection()),
     };
     let storage = Storage::from_metadata(metadata);

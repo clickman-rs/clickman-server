@@ -1,9 +1,12 @@
 query ProjectAdmin($id: UUID!) {
   project(id: $id) {
     id
+    writeKeyCopiesEnabled
     writeKeys {
       id
       source
+      createdAt
+      hasCopy
       revokedAt
     }
     accessKeys {
@@ -25,6 +28,12 @@ mutation IssueWriteKey($projectId: UUID!, $source: String!) {
     id
     token
   }
+}
+mutation RevealWriteKey($projectId: UUID!, $id: UUID!) {
+  revealWriteKey(projectId: $projectId, id: $id)
+}
+mutation RememberWriteKey($projectId: UUID!, $id: UUID!, $token: String!) {
+  rememberWriteKey(projectId: $projectId, id: $id, token: $token)
 }
 mutation RevokeWriteKey($projectId: UUID!, $id: UUID!) {
   revokeWriteKey(projectId: $projectId, id: $id)
