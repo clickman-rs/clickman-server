@@ -2,9 +2,10 @@
 
 This directory is the canonical version 1 wire and device-queue contract. The
 [protocol guide](../docs/PROTOCOL.md) describes the HTTP API. `queue.sql` and
-`queue-upgrade.sql` define portable device storage, and `fixtures/` covers
-normalization, sanitization, batching, retries, identity, traits, and lifecycle
-events.
+`queue-upgrade.sql` define portable device storage, `fixtures/` covers
+normalization, sanitization, batching, retries, identity, visitor links,
+traits, lifecycle events and the event catalog, and `standard-events.json`
+declares the events the SDKs record themselves.
 
 The Swift, Kotlin, and Rust SDK repositories keep local snapshots of this
 contract so they can build and test independently. Update the specification,

@@ -47,6 +47,28 @@ impl Authenticator for StandaloneAuthenticator {
     }
 }
 
+/// Accepts project access keys only: no root token and no sessions. An
+/// embedded host can mount the engine router with it so that CI calls
+/// `saveCatalog` on `/graphql` with a project admin access key, while the host
+/// keeps authorizing its own users elsewhere.
+pub struct AccessKeyAuthenticator {
+    storage: Storage,
+}
+impl AccessKeyAuthenticator {
+    pub fn new(storage: Storage) -> Self {
+        Self { storage }
+    }
+}
+#[async_trait]
+impl Authenticator for AccessKeyAuthenticator {
+    async fn authenticate(&self, headers: &HeaderMap) -> Result<Option<Access>> {
+        match bearer(headers) {
+            Some(token) => self.storage.access_identity(token).await,
+            None => Ok(None),
+        }
+    }
+}
+
 pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     let (scheme, token) = value.split_once(' ')?;

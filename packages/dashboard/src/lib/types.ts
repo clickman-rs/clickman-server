@@ -5,6 +5,7 @@ export const clickmanSections = [
   'retention',
   'funnels',
   'segments',
+  'events',
   'settings',
 ] as const;
 export type WebhookCreator = (input: {

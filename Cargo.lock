@@ -829,6 +829,7 @@ dependencies = [
  "chrono",
  "clickman-analytics",
  "clickman-destinations",
+ "clickman-protocol",
  "clickman-storage",
  "serde_json",
  "sha2 0.10.9",

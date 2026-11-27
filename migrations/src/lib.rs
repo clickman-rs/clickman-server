@@ -13,7 +13,45 @@ impl MigratorTrait for Migrator {
             Box::new(Segments),
             Box::new(ActorActivity),
             Box::new(WriteKeyCopies),
+            Box::new(Catalogs),
         ]
+    }
+}
+
+struct Catalogs;
+impl MigrationName for Catalogs {
+    fn name(&self) -> &str {
+        "m20261126_000007_catalogs"
+    }
+}
+#[async_trait::async_trait]
+impl MigrationTrait for Catalogs {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute_unprepared(include_str!("../006_catalogs.sql"))
+            .await?;
+        Ok(())
+    }
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        let db = manager.get_connection();
+        db.execute_unprepared("LOCK TABLE clickman_catalogs IN ACCESS EXCLUSIVE MODE")
+            .await?;
+        let row = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT EXISTS(SELECT 1 FROM clickman_catalogs) AS populated",
+            ))
+            .await?
+            .expect("catalog count");
+        if row.try_get::<bool>("", "populated")? {
+            return Err(DbErr::Custom(
+                "event catalogs must be erased before rollback".into(),
+            ));
+        }
+        db.execute_unprepared("DROP TABLE clickman_catalogs")
+            .await?;
+        Ok(())
     }
 }
 

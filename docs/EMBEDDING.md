@@ -59,6 +59,38 @@ host's scope and transaction policy on every operation. It neither installs an
 authenticator on the raw engine route nor creates project-key access for a
 session-only host.
 
+## Declare the host's events
+
+A host that tracks its own events can save their [catalog](PROTOCOL.md#event-catalog)
+at startup. Like `track`, this expects the host to authorize the project:
+
+```rust
+let catalog: serde_json::Value = serde_json::from_str(include_str!("catalog.json"))?;
+engine.save_catalog(project_id, "api", catalog).await?;
+```
+
+`Engine::save_catalog(project, source, catalog)` validates and replaces the
+source's catalog with the current time, exactly as the `saveCatalog` mutation.
+It returns `clickman_storage::Error::Invalid` with a message that starts with
+the reason code, for example `catalog_breaks_funnels: export_started` when a
+deploy would stop declaring a funnel step. The engine re-exports the typed
+model (`Catalog`, `CatalogEvent`, `CatalogProperty`, `PropertyType`,
+`CatalogError`, `CatalogReason`, `SavedCatalog`) and the standard events
+(`standard_catalog()`, `STANDARD_EVENTS_JSON`).
+
+To let CI save the catalogs of the host's other sources through the mounted
+`/graphql`, install `AccessKeyAuthenticator`. It accepts project access keys
+only (no root token, no host sessions), so a project admin key can call
+`saveCatalog` and a reader key can read `Project.catalogs`:
+
+```rust
+let engine = clickman_engine::Engine::new(storage.clone())?.with_authenticator(
+    std::sync::Arc::new(clickman_engine::AccessKeyAuthenticator::new(storage)),
+);
+```
+
+Without an authenticator the engine keeps denying `/graphql`.
+
 ## Jobs and host transactions
 
 Schedule `engine.jobs().tick()` with the host's scheduler, or use `clickman-worker` against the same database. Trusted server-side events go through the same validation and sanitization as device batches:

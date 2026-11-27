@@ -6,6 +6,15 @@ type AccessKey {
 }
 
 """
+The event catalog a source declared last (docs/PROTOCOL.md).
+"""
+type Catalog {
+	source: String!
+	catalog: JSON!
+	savedAt: DateTime!
+}
+
+"""
 Implement the DateTime<Utc> scalar
 
 The input/output is a string in RFC3339 format.
@@ -52,6 +61,12 @@ type Mutation {
 	revokeAccessKey(projectId: UUID!, id: UUID!): Boolean!
 	saveFunnel(projectId: UUID!, definition: JSON!): Funnel!
 	deleteFunnel(projectId: UUID!, key: String!): Boolean!
+	"""
+	Replaces the event catalog of a source. Refusals are BAD_USER_INPUT
+	errors whose message starts with the reason code, such as
+	`invalid_name` or `catalog_breaks_funnels`.
+	"""
+	saveCatalog(projectId: UUID!, source: String!, catalog: JSON!): Catalog!
 	eraseActor(projectId: UUID!, externalId: String!): Boolean!
 	refreshAnalytics(projectId: UUID!): Boolean!
 	saveMixpanelDestination(projectId: UUID!, name: String!, config: JSON!): Destination!
@@ -92,6 +107,10 @@ type Project {
 	canAdmin: Boolean!
 	reports(keys: [String!]): [Report!]!
 	funnels: [Funnel!]!
+	"""
+	The event catalog of every source, ordered by source.
+	"""
+	catalogs: [Catalog!]!
 	writeKeyCopiesEnabled: Boolean!
 	writeKeys: [WriteKey!]!
 	accessKeys: [AccessKey!]!
@@ -136,6 +155,11 @@ type Query {
 	viewer: Viewer!
 	projects: ProjectConnection!
 	project(id: UUID!): Project!
+	"""
+	The events the SDKs record themselves (`protocol/standard-events.json`),
+	in catalog format. Application catalogs cannot redeclare them.
+	"""
+	standardCatalog: JSON!
 }
 
 type Report {

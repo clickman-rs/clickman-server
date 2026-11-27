@@ -1,4 +1,5 @@
 pub mod adapters;
+mod catalogs;
 mod config;
 mod connection;
 mod delivery;
@@ -9,6 +10,7 @@ mod observations;
 mod segments;
 mod webhooks;
 mod write_key_cipher;
+pub use catalogs::SavedCatalog;
 pub use observations::ObservationQuery;
 pub use segments::SavedSegment;
 pub use webhooks::{Webhook, WebhookDelivery, WebhookLog};

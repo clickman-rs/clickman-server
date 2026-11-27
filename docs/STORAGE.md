@@ -4,11 +4,36 @@ This guide describes project isolation, access keys, event storage, maintenance,
 
 ## Projects and access
 
-Every event, dictionary, chunk, activity map, report, funnel, source key, access key and delivery entry belongs to a project. Composite foreign keys prevent cross-project dictionary references. Message IDs are deduplicated **within a project**, so two projects may independently receive the same message. Report and funnel GraphQL IDs include their project, keeping Cachebay identities separate. The projects query returns a Relay connection containing all accessible projects.
+Every event, dictionary, chunk, activity map, report, funnel, event catalog, source key, access key and delivery entry belongs to a project. Composite foreign keys prevent cross-project dictionary references. Message IDs are deduplicated **within a project**, so two projects may independently receive the same message. Report and funnel GraphQL IDs include their project, keeping Cachebay identities separate. The projects query returns a Relay connection containing all accessible projects.
 
 Standalone authentication has an instance admin token from the environment and database-backed project reader/admin tokens. Project access tokens are stored as SHA-256 digests and returned once. Source write keys authenticate by digest and can also have an encrypted copy for project administrators. Revocation clears the copy and preserves the key identity for historical events. Project admins administer their project; creating projects requires the instance token. Source write keys can only ingest events and cannot open GraphQL. An embedding application can supply its own user accounts and login provider. The standalone service uses access tokens and does not require those integrations.
 
 SDKs use the unchanged [v1 batch protocol](PROTOCOL.md). The server derives the project from the write key; callers cannot choose another project in a batch. The independent repositories are `clickman-swift`, `clickman-kotlin` and `clickman-rust`; each contains its own contract fixtures and durable queue implementation. An SDK endpoint may include the engine mount, such as `https://example.com/analytics`.
+
+## Event catalogs
+
+`clickman_catalogs` stores one [event catalog](PROTOCOL.md#event-catalog) per
+project and source, keyed by `(project_id, source)` and deleted with the
+project. `MetadataStore::save_catalog(project, source, catalog, now)` (also
+available on `Storage`) validates the JSON with `clickman_protocol::Catalog::parse`,
+then replaces the source's catalog as a whole and records `saved_at`;
+`catalogs(project)` returns every source's catalog ordered by source. Sources
+follow the write key rule (1..200 bytes, not blank). Refusals are
+`Error::Invalid` messages that start with a reason code: the catalog reasons of
+`protocol/fixtures/catalog.json`, `invalid_source`, and
+`catalog_breaks_funnels: <events>`.
+
+The funnel guard runs under the project row lock that funnel saves take. It
+compares the event names declared by all of the project's catalogs before and
+after the save; a name that disappears and is a step event (including an
+alternative) of a saved funnel refuses the save and is listed in the message.
+Events no catalog declared before never block, so funnels over undeclared or
+legacy events keep working. Funnel and segment saves do not consult catalogs.
+Stored catalogs are read back by shape only, so a later rule (for example a new
+standard event) does not make an existing catalog unreadable. Both methods use
+the supplied connection, so `Storage::in_transaction` and `from_transaction`
+views save within the caller's transaction (as a savepoint). Rolling back the
+migration refuses while catalogs are stored.
 
 ## Storage and jobs
 

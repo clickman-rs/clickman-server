@@ -26,8 +26,8 @@ project-admin authorization.
 
 `Storage` is a facade over PostgreSQL `MetadataStore` and an
 `Arc<dyn AnalyticsAdapter>`. Metadata owns projects, namespaces, settings, source
-and access keys, actors/identity links, funnels, cached reports, segments and
-durable deliveries. The adapter owns physical analytics storage and implements
+and access keys, actors/identity links, funnels, event catalogs, cached reports,
+segments and durable deliveries. The adapter owns physical analytics storage and implements
 acceptance, rotation, reports, observations, retention, erasure and health.
 
 `Storage::connect` keeps PostgreSQL as the default. Embedded hosts can call

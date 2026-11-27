@@ -44,7 +44,7 @@ async fn empty_schema_can_migrate_down_and_up_repeatedly() {
 
 #[tokio::test]
 #[ignore = "requires owned PostgreSQL; use scripts/test-platform"]
-async fn rollback_refuses_to_lose_write_key_copies_identity_or_segment_data() {
+async fn rollback_refuses_to_lose_catalogs_write_key_copies_identity_or_segment_data() {
     let db = owned_database().await;
     Migrator::up(&db, None).await.unwrap();
     let project = Uuid::new_v4();
@@ -55,6 +55,18 @@ async fn rollback_refuses_to_lose_write_key_copies_identity_or_segment_data() {
     ))
     .await
     .unwrap();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO clickman_catalogs(project_id,source,catalog,saved_at) VALUES($1,'desktop','{\"version\":1,\"events\":[]}',now())",
+        [project.into()],
+    ))
+    .await
+    .unwrap();
+    assert!(Migrator::down(&db, Some(1)).await.is_err());
+    db.execute_unprepared("DELETE FROM clickman_catalogs")
+        .await
+        .unwrap();
+    Migrator::down(&db, Some(1)).await.unwrap();
     let key = Uuid::new_v4();
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,

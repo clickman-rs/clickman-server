@@ -3,7 +3,8 @@
 ClickMan is an open-source analytics engine with PostgreSQL and ClickHouse
 analytics adapters. PostgreSQL holds transactional project metadata and the
 durable ingestion inbox in both modes. It receives browser, Swift, Kotlin and
-Rust events and provides activity, retention, funnels, segments and webhooks.
+Rust events and provides activity, retention, funnels, segments, webhooks and
+an event catalog of what each source declares it tracks.
 
 Run the API and background worker as separate processes, or embed the engine
 in an existing Axum application. The standalone dashboard is a SvelteKit static
@@ -70,6 +71,36 @@ The `clickman-js` repository contains the browser SDK with consent control,
 IndexedDB persistence and anonymous visitor linking. Its packed archive and
 browser bundles can be distributed directly; npm publication is deferred.
 
+## Declare events
+
+Applications declare their events in code and each SDK exports the declaration
+as a JSON [event catalog](docs/PROTOCOL.md#event-catalog): event names,
+descriptions, property types and whether each property is required. The wire
+format of events does not change. Save one catalog per source, for example from
+CI on every release, with a project admin access key:
+
+```sh
+jq -n --arg id "$CLICKMAN_PROJECT_ID" --arg source desktop --slurpfile catalog catalog.json \
+  '{query: "mutation($id: UUID!, $source: String!, $catalog: JSON!) { saveCatalog(projectId: $id, source: $source, catalog: $catalog) { savedAt } }",
+    variables: {id: $id, source: $source, catalog: $catalog[0]}}' |
+  curl -fsS https://analytics.example.com/graphql \
+    -H "Authorization: Bearer $CLICKMAN_ACCESS_KEY" -H 'Content-Type: application/json' --data @- |
+  jq -e '.errors == null'
+```
+
+A save replaces the source's previous catalog. The engine accepts GraphQL
+request bodies up to 1 MiB, which bounds a catalog uploaded this way. A refused
+catalog is a GraphQL `BAD_USER_INPUT` error whose message starts with the reason
+code of [`catalog.json`](protocol/fixtures/catalog.json), such as
+`invalid_name:` or `standard_event:`. The server also refuses
+`catalog_breaks_funnels: <events>` when the save would leave a step event of a
+saved funnel undeclared although a catalog of the project declared it before;
+events no catalog ever declared are never blocked. The dashboard's **Events** page lists the standard events the
+SDKs record themselves and every declared event per source, copies them as
+Markdown for testers, and flags events seen in the last 30 days that no catalog
+declares. Embedded hosts can save their own catalog with
+`Engine::save_catalog` ([embedding guide](docs/EMBEDDING.md#declare-the-hosts-events)).
+
 ## Embed in your application
 
 The engine starts no listener, scheduler, or migrations implicitly. Your host
@@ -100,7 +131,7 @@ owns authentication and routing.
 
 | Guide                                             | Use it for                                                                          |
 | ------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| [Wire protocol](docs/PROTOCOL.md)                 | Event fields, normalization, sanitization, limits, and retries.                     |
+| [Wire protocol](docs/PROTOCOL.md)                 | Event fields, normalization, sanitization, limits, retries, and event catalogs.     |
 | [Embedding](docs/EMBEDDING.md)                    | Host authentication, routing, tracking, scheduling, and transactions.               |
 | [Storage and jobs](docs/STORAGE.md)               | Project access, compression, reports, retention, erasure, and destination delivery. |
 | [Protocol fixtures](protocol/README.md)           | The canonical contract shared by the three SDKs.                                    |
@@ -112,7 +143,7 @@ owns authentication and routing.
 
 | Path                      | Responsibility                                                                           |
 | ------------------------- | ---------------------------------------------------------------------------------------- |
-| `crates/protocol`         | v1 parsing, flattening, limits and sanitization                                          |
+| `crates/protocol`         | v1 parsing, flattening, limits, sanitization and event catalog validation                |
 | `crates/analytics`        | column codec, activity/retention calculation and funnels                                 |
 | `crates/storage`          | PostgreSQL metadata/inbox, analytics adapters, identity/segment/delivery state           |
 | `crates/destinations`     | delivery interface, Mixpanel adapter and signed webhook sender                           |

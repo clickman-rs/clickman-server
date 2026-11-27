@@ -1,0 +1,11 @@
+query EventCatalogs($id: UUID!) {
+  project(id: $id) {
+    id
+    catalogs {
+      source
+      catalog
+      savedAt
+    }
+  }
+  standardCatalog
+}

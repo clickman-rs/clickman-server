@@ -28,6 +28,7 @@
   import OverviewScreen from './overview/OverviewScreen.svelte';
   import RetentionScreen from './retention/RetentionScreen.svelte';
   import FunnelsScreen from './funnels/FunnelsScreen.svelte';
+  import EventsScreen from './events/EventsScreen.svelte';
   import SettingsScreen from './settings/SettingsScreen.svelte';
 
   let {
@@ -43,6 +44,7 @@
     retention: 'Retention',
     funnels: 'Funnels',
     segments: 'Segments',
+    events: 'Events',
     settings: 'Settings',
   };
   const projectsQuery = createQuery<ProjectsQuery>({ query: ProjectsDocument });
@@ -244,6 +246,11 @@
           canAdmin={current?.canAdmin ?? false}
           funnels={project.funnels}
           {createWebhook}
+        />{/key}
+    {:else if route.section === 'events'}{#key route.projectId}<EventsScreen
+          projectId={route.projectId}
+          projectName={project.name}
+          observed={reports.some((report) => report.key === 'events') ? events : undefined}
         />{/key}
     {:else if route.section === 'settings'}
       {#if current?.canAdmin}{#key route.projectId}<SettingsScreen

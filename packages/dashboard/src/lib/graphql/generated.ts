@@ -42,6 +42,14 @@ export type AccessKey = {
   role: ProjectRole;
 };
 
+/** The event catalog a source declared last (docs/PROTOCOL.md). */
+export type Catalog = {
+  __typename?: 'Catalog';
+  catalog: Scalars['JSON']['output'];
+  savedAt: Scalars['DateTime']['output'];
+  source: Scalars['String']['output'];
+};
+
 export type Destination = {
   __typename?: 'Destination';
   config: Scalars['JSON']['output'];
@@ -80,6 +88,12 @@ export type Mutation = {
   revealWriteKey?: Maybe<Scalars['String']['output']>;
   revokeAccessKey: Scalars['Boolean']['output'];
   revokeWriteKey: Scalars['Boolean']['output'];
+  /**
+   * Replaces the event catalog of a source. Refusals are BAD_USER_INPUT
+   * errors whose message starts with the reason code, such as
+   * `invalid_name` or `catalog_breaks_funnels`.
+   */
+  saveCatalog: Catalog;
   saveFunnel: Funnel;
   saveMixpanelDestination: Destination;
   saveSegment: Segment;
@@ -173,6 +187,13 @@ export type MutationRevokeWriteKeyArgs = {
 };
 
 
+export type MutationSaveCatalogArgs = {
+  catalog: Scalars['JSON']['input'];
+  projectId: Scalars['UUID']['input'];
+  source: Scalars['String']['input'];
+};
+
+
 export type MutationSaveFunnelArgs = {
   definition: Scalars['JSON']['input'];
   projectId: Scalars['UUID']['input'];
@@ -222,6 +243,8 @@ export type Project = {
   __typename?: 'Project';
   accessKeys: Array<AccessKey>;
   canAdmin: Scalars['Boolean']['output'];
+  /** The event catalog of every source, ordered by source. */
+  catalogs: Array<Catalog>;
   createdAt: Scalars['DateTime']['output'];
   destinations: Array<Destination>;
   funnels: Array<Funnel>;
@@ -274,6 +297,11 @@ export type Query = {
   __typename?: 'Query';
   project: Project;
   projects: ProjectConnection;
+  /**
+   * The events the SDKs record themselves (`protocol/standard-events.json`),
+   * in catalog format. Application catalogs cannot redeclare them.
+   */
+  standardCatalog: Scalars['JSON']['output'];
   viewer: Viewer;
 };
 
@@ -356,6 +384,13 @@ export type SelectedAnalyticsQueryVariables = Exact<{
 
 
 export type SelectedAnalyticsQuery = { __typename?: 'Query', project: { __typename?: 'Project', id: string, slug: string, name: string, canAdmin: boolean, settings: unknown, reports: Array<{ __typename?: 'Report', id: string, key: string, result: unknown, computedAt: string }>, funnels: Array<{ __typename?: 'Funnel', id: string, key: string, name: string, definition: unknown }> } };
+
+export type EventCatalogsQueryVariables = Exact<{
+  id: Scalars['UUID']['input'];
+}>;
+
+
+export type EventCatalogsQuery = { __typename?: 'Query', standardCatalog: unknown, project: { __typename?: 'Project', id: string, catalogs: Array<{ __typename?: 'Catalog', source: string, catalog: unknown, savedAt: string }> } };
 
 export type SaveFunnelMutationVariables = Exact<{
   projectId: Scalars['UUID']['input'];
@@ -553,6 +588,7 @@ export type DeleteDestinationMutation = { __typename?: 'Mutation', deleteDestina
 
 
 export const SelectedAnalyticsDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"SelectedAnalytics"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"id"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"UUID"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"keys"}},"type":{"kind":"NonNullType","type":{"kind":"ListType","type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"project"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"id"},"value":{"kind":"Variable","name":{"kind":"Name","value":"id"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"slug"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"canAdmin"}},{"kind":"Field","name":{"kind":"Name","value":"settings"}},{"kind":"Field","name":{"kind":"Name","value":"reports"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"keys"},"value":{"kind":"Variable","name":{"kind":"Name","value":"keys"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"key"}},{"kind":"Field","name":{"kind":"Name","value":"result"}},{"kind":"Field","name":{"kind":"Name","value":"computedAt"}}]}},{"kind":"Field","name":{"kind":"Name","value":"funnels"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"key"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"definition"}}]}}]}}]}}]} as unknown as DocumentNode<SelectedAnalyticsQuery, SelectedAnalyticsQueryVariables>;
+export const EventCatalogsDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"EventCatalogs"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"id"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"UUID"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"project"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"id"},"value":{"kind":"Variable","name":{"kind":"Name","value":"id"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"catalogs"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"source"}},{"kind":"Field","name":{"kind":"Name","value":"catalog"}},{"kind":"Field","name":{"kind":"Name","value":"savedAt"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"standardCatalog"}}]}}]} as unknown as DocumentNode<EventCatalogsQuery, EventCatalogsQueryVariables>;
 export const SaveFunnelDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"SaveFunnel"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"projectId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"UUID"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"definition"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"JSON"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"saveFunnel"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"projectId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"projectId"}}},{"kind":"Argument","name":{"kind":"Name","value":"definition"},"value":{"kind":"Variable","name":{"kind":"Name","value":"definition"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"key"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"definition"}}]}}]}}]} as unknown as DocumentNode<SaveFunnelMutation, SaveFunnelMutationVariables>;
 export const DeleteFunnelDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"DeleteFunnel"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"projectId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"UUID"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"key"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"deleteFunnel"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"projectId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"projectId"}}},{"kind":"Argument","name":{"kind":"Name","value":"key"},"value":{"kind":"Variable","name":{"kind":"Name","value":"key"}}}]}]}}]} as unknown as DocumentNode<DeleteFunnelMutation, DeleteFunnelMutationVariables>;
 export const AnalyticsDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"Analytics"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"id"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"UUID"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"project"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"id"},"value":{"kind":"Variable","name":{"kind":"Name","value":"id"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"slug"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"canAdmin"}},{"kind":"Field","name":{"kind":"Name","value":"settings"}},{"kind":"Field","name":{"kind":"Name","value":"reports"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"key"}},{"kind":"Field","name":{"kind":"Name","value":"result"}},{"kind":"Field","name":{"kind":"Name","value":"computedAt"}}]}},{"kind":"Field","name":{"kind":"Name","value":"funnels"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"key"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"definition"}}]}}]}}]}}]} as unknown as DocumentNode<AnalyticsQuery, AnalyticsQueryVariables>;

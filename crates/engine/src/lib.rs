@@ -1,5 +1,6 @@
 mod auth;
 pub mod body;
+mod catalog;
 mod http;
 mod limiter;
 mod track;
@@ -11,8 +12,12 @@ use clickman_jobs::Jobs;
 use clickman_storage::{Result, Storage};
 use std::sync::Arc;
 
-pub use auth::{Authenticator, StandaloneAuthenticator};
-pub use clickman_storage::{Access, Role};
+pub use auth::{AccessKeyAuthenticator, Authenticator, StandaloneAuthenticator};
+pub use clickman_protocol::{
+    Catalog, CatalogError, CatalogEvent, CatalogProperty, CatalogReason, PropertyType,
+    STANDARD_EVENTS_JSON, standard_catalog,
+};
+pub use clickman_storage::{Access, Role, SavedCatalog};
 pub use http::{HTTP_ROUTES, request_ip};
 pub use track::TrackingEvent;
 

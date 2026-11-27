@@ -133,6 +133,12 @@ impl Query {
         read(ctx, id)?;
         Ok(Project::from(store(ctx)?.project(id).await.map_err(error)?))
     }
+    /// The events the SDKs record themselves (`protocol/standard-events.json`),
+    /// in catalog format. Application catalogs cannot redeclare them.
+    async fn standard_catalog(&self, ctx: &Context<'_>) -> async_graphql::Result<Json<Value>> {
+        access(ctx)?;
+        Ok(Json(clickman_protocol::standard_catalog().to_value()))
+    }
 }
 
 #[derive(SimpleObject)]
@@ -255,6 +261,17 @@ impl Project {
                 name: f.name.clone(),
                 definition: Json(serde_json::to_value(f).unwrap()),
             })
+            .collect())
+    }
+    /// The event catalog of every source, ordered by source.
+    async fn catalogs(&self, ctx: &Context<'_>) -> async_graphql::Result<Vec<Catalog>> {
+        self.read(ctx)?;
+        Ok(store(ctx)?
+            .catalogs(self.uuid)
+            .await
+            .map_err(error)?
+            .into_iter()
+            .map(Into::into)
             .collect())
     }
     async fn write_key_copies_enabled(&self, ctx: &Context<'_>) -> async_graphql::Result<bool> {
@@ -408,6 +425,22 @@ pub struct Funnel {
     pub key: String,
     pub name: String,
     pub definition: Json<Value>,
+}
+/// The event catalog a source declared last (docs/PROTOCOL.md).
+#[derive(SimpleObject)]
+pub struct Catalog {
+    pub source: String,
+    pub catalog: Json<Value>,
+    pub saved_at: DateTime<Utc>,
+}
+impl From<clickman_storage::SavedCatalog> for Catalog {
+    fn from(c: clickman_storage::SavedCatalog) -> Self {
+        Self {
+            source: c.source,
+            catalog: Json(c.catalog.to_value()),
+            saved_at: c.saved_at,
+        }
+    }
 }
 #[derive(SimpleObject)]
 pub struct WriteKey {
@@ -719,6 +752,23 @@ impl Mutation {
             .delete_funnel(project_id, &key)
             .await
             .map_err(error)
+    }
+    /// Replaces the event catalog of a source. Refusals are BAD_USER_INPUT
+    /// errors whose message starts with the reason code, such as
+    /// `invalid_name` or `catalog_breaks_funnels`.
+    async fn save_catalog(
+        &self,
+        ctx: &Context<'_>,
+        project_id: Uuid,
+        source: String,
+        catalog: Json<Value>,
+    ) -> async_graphql::Result<Catalog> {
+        admin(ctx, project_id)?;
+        Ok(store(ctx)?
+            .save_catalog(project_id, &source, catalog.0, Utc::now())
+            .await
+            .map_err(error)?
+            .into())
     }
     async fn erase_actor(
         &self,

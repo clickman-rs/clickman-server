@@ -1,6 +1,44 @@
 # Dashboard implementation and review
 
-## Refactor and MCP — 14 October 2026
+## Event catalog — 26 November 2026
+
+Applications declare their analytics events in code and each SDK exports a
+JSON [event catalog](PROTOCOL.md#event-catalog). The server keeps one catalog
+per project source (`clickman_catalogs`, migration `006_catalogs.sql`) and
+validates it in `clickman_protocol::Catalog::parse` with the reason codes of
+`protocol/fixtures/catalog.json`. Saves take the funnel project lock and refuse
+`catalog_breaks_funnels: <events>` when an event declared before and by no
+catalog after the save is a saved funnel's step; events nobody declared never
+block. See [storage](STORAGE.md#event-catalogs) and
+[embedding](EMBEDDING.md#declare-the-hosts-events).
+
+GraphQL adds `saveCatalog(projectId, source, catalog): Catalog!` (project
+admin), `Project.catalogs` (project reader) and `Query.standardCatalog`
+(`protocol/standard-events.json`). Embedded hosts call
+`Engine::save_catalog(project, source, catalog)` at startup and can mount the
+engine with `AccessKeyAuthenticator`, which accepts project access keys only,
+so CI can save catalogs with a project admin key; `Deny` stays the default.
+
+The dashboard 0.5.0 adds an **Events** section after Segments, open to
+readers. It lists the standard events (marked as recorded by ClickMan's SDKs)
+and every declared event of every source with its description and a
+properties table: name, type, allowed values or free text, required/optional
+and description. A source filter narrows the list, and **Copy as Markdown**
+copies the shown events, one section per event with its properties table, for
+testers. The section loads its own `EventCatalogs` query rather than joining
+the polled analytics query. From the existing events report (last 30 days) it
+shows how often each declared event was seen and, once a source catalog exists,
+an **Undeclared events** list of observed names that no catalog declares.
+
+| Local check                                        | Result                                                                                   |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| rustfmt, strict Clippy                             | passed                                                                                   |
+| Core Rust with owned PostgreSQL (`test-platform`)  | 81 passed, 0 failed; 7 ClickHouse cases skipped (no Docker daemon)                        |
+| `pnpm generate`                                    | schema and generated types unchanged                                                     |
+| Dashboard / standalone units, checks and format    | 17 + 4 passed; svelte-check 0 errors, 0 warnings; Prettier passed; packed consumer passed |
+| Standalone / embedded browsers                     | 16 + 16 passed against actual Rust/PostgreSQL, including two Events page cases            |
+
+No push, remote CI run or deployment is claimed.
 
 The user approved a review/refactor of all eight Clickman repositories, an MCP
 entry point, bug fixes, UI improvements and local commits. Ferment remains a

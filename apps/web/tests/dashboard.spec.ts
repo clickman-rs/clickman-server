@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 const root = process.env.CLICKMAN_TEST_ADMIN_TOKEN ?? 'clickman-ui-test-root-token-32-bytes-long';
 /** The project the workspace shows: the one its picker has selected. */
@@ -190,6 +191,75 @@ test('funnel editing preserves alternatives, literal event names and property fi
   });
 });
 
+test('the events page lists standard and declared events and copies them as Markdown', async ({
+  page,
+  context,
+  request,
+}) => {
+  const id = await project(request, 'Catalog browser contract');
+  const { catalog } = JSON.parse(
+    readFileSync(new URL('../../../protocol/fixtures/catalog.json', import.meta.url), 'utf8'),
+  );
+  const saved = await rootGraphql(
+    request,
+    'mutation($id:UUID!,$source:String!,$catalog:JSON!){saveCatalog(projectId:$id,source:$source,catalog:$catalog){source catalog}}',
+    { id, source: 'desktop', catalog },
+  );
+  expect(saved.saveCatalog.source).toBe('desktop');
+  expect(saved.saveCatalog.catalog.events).toEqual(catalog.events);
+  const refused = await request.post('graphql', {
+    headers: { authorization: `Bearer ${root}` },
+    data: {
+      query:
+        'mutation($id:UUID!,$catalog:JSON!){saveCatalog(projectId:$id,source:"desktop",catalog:$catalog){source}}',
+      variables: {
+        id,
+        catalog: {
+          version: 1,
+          events: [{ name: 'ExportCompleted', description: 'Done.', properties: [] }],
+        },
+      },
+    },
+  });
+  expect((await refused.json()).errors?.[0]?.message).toMatch(/^invalid_name/);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto(`projects/${id}/events`);
+  await page.getByLabel('Access token').fill(root);
+  await page.getByRole('button', { name: 'Open dashboard' }).click();
+  const standard = page.getByRole('region', { name: 'ClickMan standard events', exact: true });
+  const opened = standard.getByRole('region', { name: 'app_opened', exact: true });
+  await expect(opened.getByRole('heading', { name: 'app_opened', exact: true })).toBeVisible();
+  await expect(opened.getByText('ClickMan', { exact: true })).toBeVisible();
+  const desktop = page.getByRole('region', { name: 'desktop', exact: true });
+  const exported = desktop.getByRole('region', { name: 'export_completed', exact: true });
+  await expect(
+    exported.getByRole('heading', { name: 'export_completed', exact: true }),
+  ).toBeVisible();
+  const row = (name: string) =>
+    exported.getByRole('row').filter({ has: page.getByRole('cell', { name, exact: true }) });
+  await expect(row('title')).toContainText('free text');
+  await expect(row('format')).toContainText('wav');
+  await expect(desktop.getByRole('region', { name: 'project_created', exact: true })).toContainText(
+    'No properties.',
+  );
+  const source = page.getByRole('combobox', { name: 'Source', exact: true });
+  await source.selectOption({ label: 'desktop' });
+  await expect(standard).toHaveCount(0);
+  await expect(exported).toBeVisible();
+  await page.getByRole('button', { name: 'Copy as Markdown', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Copied', exact: true })).toBeVisible();
+  const markdown = await page.evaluate(() => navigator.clipboard.readText());
+  expect(markdown).toMatch(/^# Catalog browser contract event catalog: desktop\n/);
+  expect(markdown).toContain('\n## export_completed\n');
+  expect(markdown).toContain(
+    '| `title` | string | free text | optional | Title the user gave the export. |',
+  );
+  expect(markdown).not.toContain('## app_opened');
+  await source.selectOption({ label: 'ClickMan standard events' });
+  await expect(desktop).toHaveCount(0);
+  await expect(opened).toBeVisible();
+});
+
 test.beforeEach(async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -198,6 +268,74 @@ test.beforeEach(async ({ page }) => {
 
 test.afterEach(async ({ page }) => {
   expect((page as typeof page & { runtimeErrors: string[] }).runtimeErrors).toEqual([]);
+});
+
+test('the events page counts observed events and flags undeclared ones', async ({
+  page,
+  request,
+}) => {
+  const id = await project(request, 'Catalog observed events');
+  const { catalog } = JSON.parse(
+    readFileSync(new URL('../../../protocol/fixtures/catalog.json', import.meta.url), 'utf8'),
+  );
+  await rootGraphql(
+    request,
+    'mutation($id:UUID!,$catalog:JSON!){saveCatalog(projectId:$id,source:"desktop",catalog:$catalog){source}}',
+    { id, catalog },
+  );
+  await rootGraphql(
+    request,
+    'mutation($id:UUID!,$settings:JSON!){updateSettings(projectId:$id,settings:$settings){id}}',
+    { id, settings: { rotation_lag_seconds: 0 } },
+  );
+  const { issueWriteKey } = await rootGraphql(
+    request,
+    'mutation($id:UUID!){issueWriteKey(projectId:$id,source:"desktop"){token}}',
+    { id },
+  );
+  const at = new Date().toISOString();
+  const track = (event: string, properties: Record<string, unknown>) => ({
+    type: 'track',
+    messageId: crypto.randomUUID(),
+    timestamp: at,
+    event,
+    externalId: 'catalog-user',
+    properties,
+  });
+  const response = await request.post('v1/batch', {
+    headers: { authorization: `Bearer ${issueWriteKey.token}` },
+    data: {
+      sentAt: at,
+      batch: [
+        track('export_completed', { format: 'wav', mode: 'full_mix', tracks: 1 }),
+        track('export_completed', { format: 'flac', mode: 'per_track', tracks: 2 }),
+        track('legacy_clicked', {}),
+      ],
+    },
+  });
+  expect(response.status()).toBe(202);
+  await page.goto(`projects/${id}/events`);
+  await page.getByLabel('Access token').fill(root);
+  await page.getByRole('button', { name: 'Open dashboard' }).click();
+  const desktop = page.getByRole('region', { name: 'desktop', exact: true });
+  const exported = desktop.getByRole('region', { name: 'export_completed', exact: true });
+  await expect(exported).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Undeclared events', exact: true })).toHaveCount(0);
+  await expect(exported).not.toContainText('in the last 30 days');
+  await page.getByRole('button', { name: 'Refresh reports', exact: true }).click();
+  const undeclared = page.getByRole('region', { name: 'Undeclared events', exact: true });
+  await expect(undeclared.getByRole('cell', { name: 'legacy_clicked', exact: true })).toBeVisible();
+  await expect(undeclared.getByRole('cell', { name: 'export_completed', exact: true })).toHaveCount(
+    0,
+  );
+  await expect(exported).toContainText('2 in the last 30 days');
+  await expect(desktop.getByRole('region', { name: 'project_created', exact: true })).toContainText(
+    'Not seen in the last 30 days',
+  );
+  await page
+    .getByRole('combobox', { name: 'Source', exact: true })
+    .selectOption({ label: 'desktop' });
+  await expect(undeclared).toHaveCount(0);
 });
 
 test('create a project, issue a source key, ingest events and see reports', async ({
