@@ -16,7 +16,7 @@ export interface SegmentDefinition {
   key: string;
   name: string;
   rule:
-    | { kind: 'event'; filter: StepDefinition; range: Interval }
+    | { kind: 'event'; filter: StepDefinition; confirmed?: boolean; range: Interval }
     | {
         kind: 'funnel';
         funnel_key: string;

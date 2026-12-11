@@ -5,9 +5,12 @@ mod connection;
 mod delivery;
 pub mod entities;
 mod identity;
+pub use identity::erase_campaign_recipient;
 mod keys;
 mod observations;
+mod segment_worker;
 mod segments;
+pub use segment_worker::{AnalyticsRefresh, SegmentBatch, WorkKind, WorkerLane};
 mod webhooks;
 mod write_key_cipher;
 pub use catalogs::SavedCatalog;
@@ -45,6 +48,8 @@ pub enum Error {
     Codec(#[from] clickman_analytics::CodecError),
     #[error("{0}")]
     Invalid(String),
+    #[error("another segment page owns this actor")]
+    WorkerBusy,
     #[error("ingestion capacity exhausted")]
     Capacity { retry_after_seconds: u64 },
     #[error("analytics {operation} failed: {source}")]
@@ -60,6 +65,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub struct MetadataStore {
     db: Connection,
     write_key_cipher: Option<Arc<write_key_cipher::Cipher>>,
+    mail_cipher: Option<Arc<write_key_cipher::Cipher>>,
 }
 
 impl MetadataStore {
@@ -80,6 +86,7 @@ impl MetadataStore {
             .connect_timeout(std::time::Duration::from_secs(10));
         Ok(Self {
             write_key_cipher: None,
+            mail_cipher: None,
             db: Connection::Pool(Database::connect(options).await?),
         })
     }
@@ -89,6 +96,7 @@ impl MetadataStore {
         }
         Ok(Self {
             write_key_cipher: None,
+            mail_cipher: None,
             db: Connection::Pool(db),
         })
     }
@@ -103,6 +111,7 @@ impl MetadataStore {
         }
         Ok(Self {
             write_key_cipher: None,
+            mail_cipher: None,
             db: Connection::Transaction(tx),
         })
     }
@@ -117,6 +126,11 @@ impl MetadataStore {
         tx.execute_unprepared("SELECT pg_advisory_xact_lock(1129073485)")
             .await?;
         clickman_migrations::Migrator::up(&tx, None).await?;
+        // Install the index for saved rules from before segment workers were available.
+        for row in tx.query_all_raw(sql("SELECT project_id,id FROM clickman_segments s WHERE enabled AND NOT EXISTS(
+            SELECT FROM clickman_segment_dependencies d WHERE d.project_id=s.project_id AND d.segment_id=s.id) ORDER BY project_id,id",vec![])).await? {
+            segments::compile_dependencies(&tx,row.try_get("","project_id")?,row.try_get("","id")?).await?;
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -172,6 +186,7 @@ impl Storage {
         Ok(Self {
             metadata: MetadataStore {
                 write_key_cipher: self.metadata.write_key_cipher.clone(),
+                mail_cipher: self.metadata.mail_cipher.clone(),
                 ..MetadataStore::from_transaction(tx)?
             },
             adapter: self.adapter.clone(),
@@ -180,7 +195,25 @@ impl Storage {
     /// Enables repeat copying of public ingestion tokens for project admins.
     pub fn with_write_key_secret(mut self, secret: &[u8]) -> Result<Self> {
         self.metadata.write_key_cipher = Some(Arc::new(write_key_cipher::Cipher::new(secret)?));
+        self.metadata.mail_cipher = Some(Arc::new(write_key_cipher::Cipher::with_context(
+            secret,
+            b"clickman/mail-secrets/aes-256-gcm/v1",
+        )?));
         Ok(self)
+    }
+    pub fn seal_mail_secret(&self, project: Uuid, id: Uuid, token: &str) -> Result<Vec<u8>> {
+        self.metadata
+            .mail_cipher
+            .as_ref()
+            .ok_or_else(|| Error::Invalid("mail credential encryption is unavailable".into()))?
+            .seal(project, id, token)
+    }
+    pub fn open_mail_secret(&self, project: Uuid, id: Uuid, encrypted: &[u8]) -> Result<String> {
+        self.metadata
+            .mail_cipher
+            .as_ref()
+            .ok_or_else(|| Error::Invalid("mail credential encryption is unavailable".into()))?
+            .open(project, id, encrypted)
     }
     pub fn with_analytics_adapter(mut self, adapter: Arc<dyn AnalyticsAdapter>) -> Self {
         self.adapter = adapter;
@@ -256,6 +289,24 @@ pub(crate) async fn lock_project(db: &impl ConnectionTrait, project: Uuid) -> Re
     let row = db
         .query_one_raw(sql(
             "SELECT * FROM clickman_projects WHERE id=$1 FOR UPDATE",
+            vec![project.into()],
+        ))
+        .await?
+        .ok_or_else(|| Error::Invalid("project not found".into()))?;
+    use sea_orm::FromQueryResult;
+    Ok(Project::from_query_result(&row, "")?)
+}
+
+/// Serialize metadata changes to archive pages while allowing concurrent event admission.
+pub(crate) async fn lock_rotation(db: &impl ConnectionTrait, project: Uuid) -> Result<Project> {
+    db.execute_raw(sql(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text,812))",
+        vec![project.into()],
+    ))
+    .await?;
+    let row = db
+        .query_one_raw(sql(
+            "SELECT * FROM clickman_projects WHERE id=$1 FOR KEY SHARE",
             vec![project.into()],
         ))
         .await?

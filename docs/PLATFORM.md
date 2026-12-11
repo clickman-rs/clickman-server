@@ -193,6 +193,12 @@ redirects/proxies and bounds DNS/connect/exchange waits. Only an embedded
 operator can opt into private networks using `allow_private_networks(true)`;
 project configuration and Cloud never enable it.
 
+## Campaign email
+
+In **Settings → Email**, save a server credential and connect a project stream to an available provider stream. Set the same `CLICKMAN_WRITE_KEY_ENCRYPTION_KEY` on the API and worker for stored credentials. For deployment-managed Postmark set `CLICKMAN_POSTMARK_PROJECT_ID`, `CLICKMAN_POSTMARK_API_KEY` and `CLICKMAN_POSTMARK_WEBHOOK_SECRET`. The key is read-only in that project. A project using a stored sending key can supply just the project ID and webhook secret.
+
+Postmark is the bundled email adapter. Choose a provider stream matching the template's purpose. Marketing streams must support Postmark-managed unsubscribe. Register Delivery, Bounce and Subscription Change with the project's receiving URL `/webhooks/postmark/<project UUID>` and the header `X-ClickMan-Webhook-Secret`. Templates use the project stream name, so a later provider remapping preserves subscriptions and existing release receipts. Each email action uses the stream selected on its template. A campaign step may also include signed webhooks, in-app messages and host-specific actions.
+
 ## Operations and verification
 
 Run API and worker as separate processes with shared configuration. Back up

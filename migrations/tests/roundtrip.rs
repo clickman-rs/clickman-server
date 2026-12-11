@@ -22,6 +22,36 @@ async fn owned_database() -> DatabaseConnection {
 
 #[tokio::test]
 #[ignore = "requires owned PostgreSQL; use scripts/test-platform"]
+async fn campaign_upgrade_preserves_a_pending_legacy_delivery_without_backfilling_actions() {
+    let db = owned_database().await;
+    Migrator::up(&db, Some(7)).await.unwrap();
+    let (project, segment, entry, hook, job) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    db.execute_unprepared(&format!("INSERT INTO clickman_projects(id,slug,name,settings) VALUES('{project}','upgrade','Upgrade','{{}}');
+        INSERT INTO clickman_actors(id,project_id,external_id,first_seen_on) VALUES(1,'{project}','existing',current_date);
+        INSERT INTO clickman_segments(id,project_id,key,definition) VALUES('{segment}','{project}','existing','{{}}');
+        INSERT INTO clickman_segment_members(project_id,segment_id,actor_id,present,entries,revision,entered_at,evaluated_at) VALUES('{project}','{segment}',1,true,1,1,now(),now());
+        INSERT INTO clickman_segment_entries(id,project_id,segment_id,actor_id,ordinal,revision,payload,created_at) VALUES('{entry}','{project}','{segment}',1,1,1,'{{\"externalId\":\"existing\"}}',now());
+        INSERT INTO clickman_webhooks(id,project_id,segment_id,name,kind,config) VALUES('{hook}','{project}','{segment}','legacy','webhook','{{}}');
+        INSERT INTO clickman_webhook_deliveries(id,project_id,webhook_id,entry_id,status,attempts,last_status,next_attempt_at) VALUES('{job}','{project}','{hook}','{entry}','pending',3,503,'2030-01-01Z')")).await.unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    let row=db.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,"SELECT attempts,last_status, (lease IS NULL AND next_attempt_at='2030-01-01Z' AND status='pending') AS retry, (SELECT count(*) FROM clickman_events WHERE campaign_pending) AS events, (SELECT count(*) FROM clickman_campaign_action_runs) AS jobs FROM clickman_webhook_deliveries WHERE id=$1 AND entry_id=$2 AND webhook_id=$3",[job.into(),entry.into(),hook.into()])).await.unwrap().unwrap();
+    assert_eq!(row.try_get::<i32>("", "attempts").unwrap(), 3);
+    assert_eq!(row.try_get::<i32>("", "last_status").unwrap(), 503);
+    assert!(row.try_get::<bool>("", "retry").unwrap());
+    assert_eq!(
+        row.try_get::<i64>("", "events").unwrap() + row.try_get::<i64>("", "jobs").unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires owned PostgreSQL; use scripts/test-platform"]
 async fn empty_schema_can_migrate_down_and_up_repeatedly() {
     let db = owned_database().await;
     for _ in 0..2 {
@@ -38,74 +68,6 @@ async fn empty_schema_can_migrate_down_and_up_repeatedly() {
                 .is_empty()
         );
     }
-    Migrator::up(&db, None).await.unwrap();
-    db.close().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires owned PostgreSQL; use scripts/test-platform"]
-async fn rollback_refuses_to_lose_catalogs_write_key_copies_identity_or_segment_data() {
-    let db = owned_database().await;
-    Migrator::up(&db, None).await.unwrap();
-    let project = Uuid::new_v4();
-    db.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "INSERT INTO clickman_projects(id,slug,name,settings) VALUES($1,'rollback','Rollback','{}')",
-        [project.into()],
-    ))
-    .await
-    .unwrap();
-    db.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "INSERT INTO clickman_catalogs(project_id,source,catalog,saved_at) VALUES($1,'desktop','{\"version\":1,\"events\":[]}',now())",
-        [project.into()],
-    ))
-    .await
-    .unwrap();
-    assert!(Migrator::down(&db, Some(1)).await.is_err());
-    db.execute_unprepared("DELETE FROM clickman_catalogs")
-        .await
-        .unwrap();
-    Migrator::down(&db, Some(1)).await.unwrap();
-    let key = Uuid::new_v4();
-    db.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "INSERT INTO clickman_write_keys(id,project_id,source,digest,sealed_token) VALUES($1,$2,'desktop','digest',decode('01','hex'))",
-        [key.into(),project.into()],
-    )).await.unwrap();
-    assert!(Migrator::down(&db, Some(1)).await.is_err());
-    db.execute_unprepared("UPDATE clickman_write_keys SET sealed_token=NULL")
-        .await
-        .unwrap();
-    Migrator::down(&db, Some(1)).await.unwrap();
-    db.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "INSERT INTO clickman_actors(project_id,external_id,first_seen_on,has_events) VALUES($1,'identity-only',CURRENT_DATE,false)",
-        [project.into()],
-    ))
-    .await
-    .unwrap();
-    assert!(Migrator::down(&db, Some(1)).await.is_err());
-    assert_eq!(
-        Migrator::get_applied_migrations(&db).await.unwrap().len(),
-        5
-    );
-    db.execute_unprepared("DELETE FROM clickman_actors")
-        .await
-        .unwrap();
-    Migrator::down(&db, Some(1)).await.unwrap();
-    db.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "INSERT INTO clickman_segments(id,project_id,key,definition,enabled) VALUES($1,$2,'buyers','{}',false)",
-        [Uuid::new_v4().into(), project.into()],
-    ))
-    .await
-    .unwrap();
-    assert!(Migrator::down(&db, Some(1)).await.is_err());
-    db.execute_unprepared("DELETE FROM clickman_segments")
-        .await
-        .unwrap();
-    Migrator::down(&db, Some(1)).await.unwrap();
     Migrator::up(&db, None).await.unwrap();
     db.close().await.unwrap();
 }

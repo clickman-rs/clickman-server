@@ -1,6 +1,6 @@
 use crate::{Error, MetadataStore, Result, lock_project, sql};
 use chrono::{DateTime, Utc};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
+use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -39,24 +39,22 @@ fn webhook(row: sea_orm::QueryResult) -> Result<Webhook> {
         enabled: row.try_get("", "enabled")?,
     })
 }
-/// As for event destinations, the project lock protects a delivery already
-/// handed to the network against erasure and removal until its result commits.
+/// A bounded lease. A stale worker cannot complete a replay or a newer attempt.
 pub struct WebhookDelivery {
     pub id: Uuid,
     pub webhook: Webhook,
     pub payload: Value,
     pub attempts: i32,
-    tx: DatabaseTransaction,
+    store: MetadataStore,
+    lease: Uuid,
 }
 impl WebhookDelivery {
     pub async fn complete(self, status: u16, now: DateTime<Utc>) -> Result<()> {
-        self.tx.execute_raw(sql("UPDATE clickman_webhook_deliveries SET status='delivered',attempts=attempts+1,last_status=$3,last_error=NULL,completed_at=$4 WHERE project_id=$1 AND id=$2",vec![self.webhook.project_id.into(),self.id.into(),i32::from(status).into(),now.into()])).await?;
-        self.tx.commit().await?;
+        self.store.db.execute_raw(sql("UPDATE clickman_webhook_deliveries SET status='delivered',attempts=attempts+1,last_status=$3,last_error=NULL,completed_at=$4,lease=NULL WHERE project_id=$1 AND id=$2 AND status='pending' AND lease=$5",vec![self.webhook.project_id.into(),self.id.into(),i32::from(status).into(),now.into(),self.lease.into()])).await?;
         Ok(())
     }
     pub async fn retry(self, status: Option<u16>, message: &str, now: DateTime<Utc>) -> Result<()> {
-        self.tx.execute_raw(sql("UPDATE clickman_webhook_deliveries SET status=CASE WHEN attempts>=11 THEN 'failed' ELSE 'pending' END,attempts=attempts+1,last_status=$3,last_error=$4,next_attempt_at=$5+make_interval(secs=>LEAST(3600,5*power(2,LEAST(attempts,10)))::int) WHERE project_id=$1 AND id=$2",vec![self.webhook.project_id.into(),self.id.into(),status.map(i32::from).into(),message.chars().take(200).collect::<String>().into(),now.into()])).await?;
-        self.tx.commit().await?;
+        self.store.db.execute_raw(sql("UPDATE clickman_webhook_deliveries SET status=CASE WHEN attempts>=11 THEN 'failed' ELSE 'pending' END,attempts=attempts+1,last_status=$3,last_error=$4,next_attempt_at=$5+make_interval(secs=>LEAST(3600,5*power(2,LEAST(attempts,10)))::int),lease=NULL WHERE project_id=$1 AND id=$2 AND status='pending' AND lease=$6",vec![self.webhook.project_id.into(),self.id.into(),status.map(i32::from).into(),message.chars().take(200).collect::<String>().into(),now.into(),self.lease.into()])).await?;
         Ok(())
     }
 }
@@ -122,7 +120,7 @@ impl MetadataStore {
     pub async fn replay_webhook(&self, project: Uuid, id: Uuid) -> Result<bool> {
         let tx = self.db.begin().await?;
         lock_project(&tx, project).await?;
-        let count=tx.execute_raw(sql("UPDATE clickman_webhook_deliveries d SET status='pending',attempts=0,next_attempt_at=now(),completed_at=NULL,last_error=NULL FROM clickman_webhooks w JOIN clickman_segments s ON s.project_id=w.project_id AND s.id=w.segment_id WHERE d.project_id=$1 AND d.id=$2 AND d.webhook_id=w.id AND w.enabled AND s.enabled",vec![project.into(),id.into()])).await?.rows_affected();
+        let count=tx.execute_raw(sql("UPDATE clickman_webhook_deliveries d SET status='pending',attempts=0,next_attempt_at=now(),completed_at=NULL,last_error=NULL,lease=NULL FROM clickman_webhooks w JOIN clickman_segments s ON s.project_id=w.project_id AND s.id=w.segment_id WHERE d.project_id=$1 AND d.id=$2 AND d.webhook_id=w.id AND w.enabled AND s.enabled",vec![project.into(),id.into()])).await?.rows_affected();
         tx.commit().await?;
         Ok(count > 0)
     }
@@ -134,16 +132,28 @@ impl MetadataStore {
         let tx = self.db.begin().await?;
         lock_project(&tx, project).await?;
         let Some(row)=tx.query_one_raw(sql("SELECT d.id AS delivery_id,d.attempts,e.payload,w.* FROM clickman_webhook_deliveries d JOIN clickman_webhooks w ON w.project_id=d.project_id AND w.id=d.webhook_id JOIN clickman_segments s ON s.project_id=w.project_id AND s.id=w.segment_id JOIN clickman_segment_entries e ON e.project_id=d.project_id AND e.id=d.entry_id WHERE d.project_id=$1 AND d.status='pending' AND d.next_attempt_at<=$2 AND w.enabled AND s.enabled ORDER BY d.created_at,d.id LIMIT 1",vec![project.into(),now.into()])).await? else {tx.commit().await?;return Ok(None);};
-        let id = row.try_get("", "delivery_id")?;
+        let id: Uuid = row.try_get("", "delivery_id")?;
         let attempts = row.try_get("", "attempts")?;
         let payload = row.try_get("", "payload")?;
         let webhook = webhook(row)?;
+        let lease = Uuid::new_v4();
+        tx.execute_raw(sql(
+            "UPDATE clickman_webhook_deliveries SET lease=$2,next_attempt_at=$3 WHERE id=$1",
+            vec![
+                id.into(),
+                lease.into(),
+                (now + chrono::TimeDelta::seconds(45)).into(),
+            ],
+        ))
+        .await?;
+        tx.commit().await?;
         Ok(Some(WebhookDelivery {
             id,
             webhook,
             payload,
             attempts,
-            tx,
+            store: self.clone(),
+            lease,
         }))
     }
 }

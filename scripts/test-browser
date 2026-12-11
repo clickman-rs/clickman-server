@@ -61,18 +61,23 @@ initdb -D "$world/postgres" -U clickman_test -A trust --no-locale --encoding=UTF
 pg_ctl -D "$world/postgres" -l "$world/postgres.log" \
   -o "-h 127.0.0.1 -p $database_port -k $world" start >/dev/null
 postgres_started=true
-createdb -h 127.0.0.1 -p "$database_port" -U clickman_test clickman_browser
+database_name=ferment_hypr_api_test_clickman_browser
+createdb -h 127.0.0.1 -p "$database_port" -U clickman_test "$database_name"
 
 NODE_ENV=production VITE_CLICKMAN_GRAPHQL_ENDPOINT="$base/graphql" pnpm build
 target_directory=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
+export DATABASE_URL="postgres://clickman_test@127.0.0.1:$database_port/$database_name"
 if [[ "$embedded" == true ]]; then
+  # The example owns an in-process worker throughout the browser session.
+  unset CLICKMAN_TEST_REFRESH_WORKER CLICKMAN_CAMPAIGN_TEST_DATABASE_URL
   cargo build --locked -p clickman-engine --example embedded
   api_binary="$target_directory/debug/examples/embedded"
 else
-  cargo build --locked -p clickman-api
+  cargo build --locked -p clickman-api -p clickman-worker
   api_binary="$target_directory/debug/clickman-api"
+  export CLICKMAN_TEST_REFRESH_WORKER="$target_directory/debug/clickman-worker"
+  export CLICKMAN_CAMPAIGN_TEST_DATABASE_URL="$DATABASE_URL"
 fi
-export DATABASE_URL="postgres://clickman_test@127.0.0.1:$database_port/clickman_browser"
 export CLICKMAN_ADMIN_TOKEN=clickman-browser-root-token-32-bytes-long
 export CLICKMAN_BIND="127.0.0.1:$api_port"
 export CLICKMAN_TEST_URL="http://127.0.0.1:$api_port$base/"
@@ -93,4 +98,4 @@ else:
     print(pathlib.Path(sys.argv[2]).read_text(), file=sys.stderr)
     raise SystemExit('Clickman did not become healthy within 30 seconds')
 PY
-pnpm --filter @clickman/web test:e2e --global-timeout=600000 "$@"
+pnpm --filter @clickman/web test:e2e --workers=1 --global-timeout=600000 "$@"

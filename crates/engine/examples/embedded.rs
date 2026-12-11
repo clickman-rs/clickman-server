@@ -28,12 +28,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nest("/analytics/", engine.router_with_dashboard("apps/web/dist"));
     let jobs = engine.jobs().clone();
     let background = tokio::spawn(async move {
-        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
-        loop {
-            interval.tick().await;
-            if let Err(error) = jobs.tick().await {
-                tracing::error!(%error,"maintenance failed");
-            }
+        if let Err(error) = jobs.run_worker().await {
+            tracing::error!(%error,"worker stopped");
         }
     });
     let bind = std::env::var("CLICKMAN_BIND").unwrap_or_else(|_| "127.0.0.1:4131".into());

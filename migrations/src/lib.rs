@@ -14,7 +14,125 @@ impl MigratorTrait for Migrator {
             Box::new(ActorActivity),
             Box::new(WriteKeyCopies),
             Box::new(Catalogs),
+            Box::new(Campaigns),
+            Box::new(WebhookLeases),
+            Box::new(EmailStreams),
+            Box::new(SegmentWorker),
         ]
+    }
+}
+
+struct SegmentWorker;
+impl MigrationName for SegmentWorker {
+    fn name(&self) -> &str {
+        "m20261211_000015_segment_worker"
+    }
+}
+#[async_trait::async_trait]
+impl MigrationTrait for SegmentWorker {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute_unprepared(include_str!("../014_segment_worker.sql"))
+            .await?;
+        Ok(())
+    }
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager.get_connection().execute_unprepared("DO $$ BEGIN IF EXISTS(SELECT FROM clickman_worker_jobs) OR EXISTS(SELECT FROM clickman_segment_members WHERE candidate) OR EXISTS(SELECT FROM clickman_segment_entries WHERE NOT published) THEN RAISE EXCEPTION 'segment work must drain before downgrade'; END IF; END $$;
+          DROP TRIGGER segment_track ON clickman_events; DROP TRIGGER report_funnel_changed ON clickman_funnels; DROP TRIGGER report_identity_changed ON clickman_actors;
+          DROP TRIGGER segment_dependency_removed ON clickman_segment_dependencies;
+          DROP FUNCTION clickman_retire_segment_source(),clickman_invalidate_report(),clickman_segment_track(),clickman_capture_segment_facts(uuid,boolean,jsonb,boolean),clickman_event_fields(jsonb,jsonb),clickman_matches_steps(jsonb,jsonb),clickman_lane_ready(uuid,text,timestamptz);
+          DROP TABLE clickman_worker_jobs,clickman_segment_facts,clickman_segment_dependencies,clickman_segment_sources;
+          DROP TRIGGER campaign_entry_published ON clickman_segment_entries; DROP TRIGGER campaign_segment_entry ON clickman_segment_entries;
+          ALTER TABLE clickman_segment_members DROP COLUMN candidate CASCADE,DROP COLUMN due_at, ADD PRIMARY KEY(project_id,segment_id,actor_id);
+          ALTER TABLE clickman_segment_entries DROP COLUMN published,DROP COLUMN qualified_at,DROP COLUMN bulk,
+            DROP CONSTRAINT clickman_segment_entries_project_id_segment_id_fkey,DROP CONSTRAINT clickman_segment_entries_project_id_actor_id_fkey,
+            ADD FOREIGN KEY(project_id,segment_id,actor_id) REFERENCES clickman_segment_members(project_id,segment_id,actor_id) ON DELETE CASCADE;
+          CREATE TRIGGER campaign_segment_entry AFTER INSERT ON clickman_segment_entries FOR EACH ROW EXECUTE FUNCTION clickman_campaign_segment_entry();
+          DROP INDEX clickman_archive_chunks,clickman_raw_segment_seed;
+          ALTER TABLE clickman_chunks DROP COLUMN segment_indexed; ALTER TABLE clickman_segments DROP COLUMN ready_revision;
+          ALTER TABLE clickman_projects DROP COLUMN report_revision; UPDATE clickman_projects SET settings=settings-'segment_mode'").await?;
+        Ok(())
+    }
+}
+
+struct EmailStreams;
+impl MigrationName for EmailStreams {
+    fn name(&self) -> &str {
+        "m20261210_000014_email_streams"
+    }
+}
+#[async_trait::async_trait]
+impl MigrationTrait for EmailStreams {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute_unprepared(include_str!("../013_email_streams.sql"))
+            .await?;
+        Ok(())
+    }
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager.get_connection().execute_unprepared("DO $$ BEGIN IF EXISTS(SELECT FROM clickman_mail_streams) OR EXISTS(SELECT FROM clickman_mail_connections) OR EXISTS(SELECT FROM clickman_mail_contacts) THEN RAISE EXCEPTION 'mail configuration is in use'; END IF; END $$;
+            DROP TABLE clickman_mail_contacts,clickman_mail_suppressions,clickman_mail_bindings,clickman_mail_streams,clickman_mail_connections").await?;
+        Ok(())
+    }
+}
+
+struct WebhookLeases;
+impl MigrationName for WebhookLeases {
+    fn name(&self) -> &str {
+        "m20261210_000009_webhook_leases"
+    }
+}
+#[async_trait::async_trait]
+impl MigrationTrait for WebhookLeases {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute_unprepared("ALTER TABLE clickman_webhook_deliveries ADD COLUMN lease uuid")
+            .await?;
+        Ok(())
+    }
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute_unprepared("ALTER TABLE clickman_webhook_deliveries DROP COLUMN lease")
+            .await?;
+        Ok(())
+    }
+}
+
+struct Campaigns;
+impl MigrationName for Campaigns {
+    fn name(&self) -> &str {
+        "m20261210_000008_campaigns"
+    }
+}
+#[async_trait::async_trait]
+impl MigrationTrait for Campaigns {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute_unprepared(include_str!("../007_campaigns.sql"))
+            .await?;
+        Ok(())
+    }
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager.get_connection().execute_unprepared("DROP TRIGGER campaign_segment_entry ON clickman_segment_entries;
+          DROP FUNCTION clickman_campaign_segment_entry(); DROP TRIGGER campaign_enqueue ON clickman_events;
+          DROP FUNCTION clickman_enqueue_events(),clickman_campaign_uses(jsonb,text);
+          DROP TABLE clickman_message_deliveries,clickman_campaign_action_runs,clickman_campaign_members,clickman_message_templates,clickman_campaigns;
+          DROP FUNCTION clickman_notify_release(); DROP SEQUENCE clickman_event_order;
+          ALTER TABLE clickman_deliveries DROP COLUMN event_origin CASCADE;
+          DELETE FROM clickman_events WHERE origin<>'event' OR properties IS NULL;
+          DROP INDEX clickman_events_rotation, clickman_events_expiry;
+          ALTER TABLE clickman_events ALTER COLUMN properties SET NOT NULL;
+          CREATE INDEX clickman_events_rotation ON clickman_events(project_id,received_at,message_id) WHERE rotated_at IS NULL;
+          CREATE INDEX clickman_events_expiry ON clickman_events(project_id,received_at) WHERE rotated_at IS NOT NULL;
+          ALTER TABLE clickman_events DROP COLUMN campaign_pending, DROP COLUMN campaign_seq, DROP COLUMN origin CASCADE,
+            ADD PRIMARY KEY(project_id,message_id);
+          ALTER TABLE clickman_deliveries ADD FOREIGN KEY(project_id,message_id) REFERENCES clickman_events(project_id,message_id) ON DELETE CASCADE").await?;
+        Ok(())
     }
 }
 

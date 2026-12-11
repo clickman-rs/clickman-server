@@ -1,5 +1,33 @@
 # Dashboard implementation and review
 
+## Refreshing reports and segment membership
+
+**Refresh reports** queues a project refresh and shows its progress. If a refresh
+is already underway, the request joins that job and its original snapshot. Events
+that arrived later can appear in the next refresh. You can navigate away, reopen the project and resume
+watching that job in the same browser tab. When the worker finishes, the dashboard
+reloads the reports and the visible segment membership counts. A connection error
+offers **Check refresh status**. A failed job offers **Retry refresh**.
+
+Project administrators call `requestAnalyticsRefresh(projectId)` and poll
+`analyticsRefresh(projectId, id)` for `PENDING`, `RUNNING`, `COMPLETED` or `FAILED`.
+The older `refreshAnalytics(projectId): Boolean!` waits up to 120 seconds. It returns
+`true` when the worker has completed and `false` if the job failed or is still
+pending at the deadline. The deadline is shared across all refresh fields in the
+request. If storage becomes unavailable after commit, unverified refresh fields
+return `false` and the response includes the `analyticsRefreshStatusUnavailable`
+extension. Other committed fields keep their results. The worker continues past
+the deadline.
+Transaction-bound hosts attach `DeferredAnalyticsRefresh` to the GraphQL request
+and call its `finish` method on the pooled storage after commit and release of the
+authorization transaction.
+
+The Segments page shows queued events, the oldest queued event and the number
+of segments being rebuilt. A stopped batch displays its error and attempt count.
+If a report refresh failed because segment processing stopped, open **Segments**,
+click **Retry** on the affected batch, then retry the report refresh. Readers can
+inspect these counts and failures through `segmentWorkerStatus(projectId)`.
+
 ## Event catalog — 26 November 2026
 
 Applications declare their analytics events in code and each SDK exports a

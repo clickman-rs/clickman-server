@@ -1,6 +1,7 @@
 query EventCatalogs($id: UUID!) {
   project(id: $id) {
     id
+    confirmedEvents
     catalogs {
       source
       catalog

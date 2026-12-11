@@ -1,20 +1,17 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { createQuery, createMutation } from 'cachebay/svelte';
+  import { createQuery } from 'cachebay/svelte';
   import { Button } from './ui/index';
   import {
     ProjectsDocument,
     DashboardAccessDocument,
     AnalyticsDocument,
-    RefreshAnalyticsDocument,
     type ProjectsQuery,
     type DashboardAccessQuery,
     type AnalyticsQuery,
     type AnalyticsQueryVariables,
-    type RefreshAnalyticsMutation,
-    type RefreshAnalyticsMutationVariables,
   } from './graphql/generated';
-  import { dataOrThrow, errorMessage } from './graphql/errors';
+  import { errorMessage } from './graphql/errors';
   import { pollVisible } from './graphql/poll.svelte';
   import {
     clickmanSections,
@@ -22,10 +19,18 @@
     type ClickmanSection,
     type ClickmanWorkspaceProps,
   } from './types';
+  import CampaignsScreen from './campaigns/CampaignsScreen.svelte';
   import SegmentsScreen from './segments/SegmentsScreen.svelte';
   import type { ActiveDay, Cohort, EventTotal, FunnelReport, Settings } from './reports';
+  import { provideEventChoices } from './events/options';
+  import { eventChoices } from './campaigns/workflow';
+  import { eventGroups } from './events/catalog';
+  import { EventCatalogsDocument, type EventCatalogsQuery } from './graphql/generated';
+  import EditorDialog from './ui/EditorDialog.svelte';
+  import type { EditorRoute } from './types';
   import ProjectForm from './projects/ProjectForm.svelte';
   import OverviewScreen from './overview/OverviewScreen.svelte';
+  import RefreshReports from './overview/RefreshReports.svelte';
   import RetentionScreen from './retention/RetentionScreen.svelte';
   import FunnelsScreen from './funnels/FunnelsScreen.svelte';
   import EventsScreen from './events/EventsScreen.svelte';
@@ -44,6 +49,8 @@
     retention: 'Retention',
     funnels: 'Funnels',
     segments: 'Segments',
+    campaigns: 'Campaigns',
+    templates: 'Templates',
     events: 'Events',
     settings: 'Settings',
   };
@@ -55,13 +62,10 @@
     variables: () => ({ id: route.projectId ?? '' }),
     enabled: () => !!route.projectId,
   });
-  const refresh = createMutation<RefreshAnalyticsMutation, RefreshAnalyticsMutationVariables>({
-    query: RefreshAnalyticsDocument,
-  });
   let notice = $state('');
   let adding = $state(false);
   let creating = $state(false);
-  let refreshing = $state(false);
+  let segmentScreen = $state<{ reload: () => Promise<void> }>();
   const projects = $derived(projectsQuery.data?.projects.edges.map((edge) => edge.node) ?? []);
   const canCreate = $derived(accessQuery.data?.viewer.canCreateProjects ?? false);
   // Cachebay can keep the previous response while fetching new variables.
@@ -70,7 +74,9 @@
   );
   const current = $derived(project ?? projects.find((item) => item.id === route.projectId));
   const sections = $derived(
-    clickmanSections.filter((section) => section !== 'settings' || current?.canAdmin),
+    clickmanSections.filter(
+      (section) => !['settings', 'campaigns', 'templates'].includes(section) || current?.canAdmin,
+    ),
   );
   const reports = $derived(project?.reports ?? []);
   const days = $derived(
@@ -91,13 +97,40 @@
         { events?: EventTotal[] } | undefined
     )?.events ?? [],
   );
+  const catalog = createQuery<EventCatalogsQuery>({
+    query: EventCatalogsDocument,
+    variables: () => ({ id: route.projectId ?? '' }),
+    enabled: () =>
+      !!route.projectId && ['funnels', 'segments', 'campaigns'].includes(route.section),
+  });
+  const eventOptions = $derived(
+    catalog.data?.project.id === route.projectId
+      ? eventChoices(
+          eventGroups(
+            catalog.data.standardCatalog,
+            catalog.data.project.catalogs,
+            catalog.data.project.confirmedEvents as Record<string, string>,
+          ),
+          events,
+        )
+      : [],
+  );
+  provideEventChoices(() => eventOptions);
   const funnels = $derived(
     reports
       .filter((report) => report.key.startsWith('funnel:'))
       .map((report) => report.result as FunnelReport),
   );
   const computed = $derived(reports[0]?.computedAt);
+  const reportTime = $derived(
+    computed
+      ? new Date(computed).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : undefined,
+  );
 
+  function openEditor(editor?: EditorRoute) {
+    void navigate({ projectId: route.projectId, section: route.section, editor });
+  }
   async function navigate(next: ClickmanRoute) {
     notice = '';
     try {
@@ -134,18 +167,8 @@
     await analytics.refetch();
     if (analytics.error) throw analytics.error;
   }
-  async function updateReports() {
-    if (!route.projectId || refreshing) return;
-    refreshing = true;
-    notice = '';
-    try {
-      dataOrThrow(await refresh.execute({ projectId: route.projectId }));
-      await reloadAnalytics();
-    } catch (cause) {
-      notice = errorMessage(cause);
-    } finally {
-      refreshing = false;
-    }
+  async function refreshCompleted() {
+    await Promise.all([reloadAnalytics(), segmentScreen?.reload()]);
   }
 </script>
 
@@ -181,36 +204,26 @@
         onclick={() => (adding = !adding)}>+ New project</Button
       >{/if}
     {#if route.projectId}<div class="cm:ml-auto cm:flex cm:items-center cm:gap-3">
-        <span class="cm:text-xs cm:text-muted"
-          >{computed
-            ? `Updated ${new Date(computed).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-            : 'Waiting for the first report'}</span
-        >{#if current?.canAdmin}<Button
-            variant="secondary"
-            size="sm"
-            disabled={refreshing}
-            onclick={updateReports}
-            ><svg
-              aria-hidden="true"
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              class="cm:size-3.5 cm:text-muted {refreshing ? 'cm:animate-spin' : ''}"
-              ><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v2.6h-2.6" /></svg
-            >{refreshing ? 'Updating…' : 'Refresh reports'}</Button
+        {#if current?.canAdmin}{#key route.projectId}<RefreshReports
+              projectId={route.projectId}
+              {reportTime}
+              oncomplete={refreshCompleted}
+            />{/key}{:else}<span class="cm:text-xs cm:text-muted"
+            >{reportTime ? `Updated ${reportTime}` : 'Waiting for the first report'}</span
           >{/if}
       </div>{/if}
   </div>
 {/if}
-{#if canCreate && (adding || creating || (projectsQuery.data && !projects.length))}
-  <ProjectForm
-    bind:busy={creating}
-    oncreated={created}
-    oncancel={projects.length ? () => (adding = false) : undefined}
-  />
+{#if canCreate && projectsQuery.data && !projects.length}
+  <ProjectForm bind:busy={creating} oncreated={created} />
+{:else if canCreate && adding}
+  <EditorDialog label="New project" busy={creating} oncancel={() => (adding = false)}
+    ><ProjectForm
+      bind:busy={creating}
+      oncreated={created}
+      oncancel={() => (adding = false)}
+    /></EditorDialog
+  >
 {/if}
 
 {#if route.projectId}
@@ -234,19 +247,35 @@
   {:else if project}
     {#if route.section === 'overview'}<OverviewScreen {days} {events} />
     {:else if route.section === 'retention'}<RetentionScreen {cohorts} />
-    {:else if route.section === 'funnels'}{#key route.projectId}<FunnelsScreen
+    {:else if route.section === 'funnels'}{#key [route.projectId, JSON.stringify(route.editor)].join('/')}<FunnelsScreen
           projectId={route.projectId}
           canAdmin={current?.canAdmin ?? false}
+          editor={route.editor}
+          {openEditor}
           definitions={project.funnels}
           reports={funnels}
           onchanged={reloadAnalytics}
         />{/key}
-    {:else if route.section === 'segments'}{#key route.projectId}<SegmentsScreen
+    {:else if route.section === 'segments'}{#key [route.projectId, JSON.stringify(route.editor)].join('/')}<SegmentsScreen
+          bind:this={segmentScreen}
           projectId={route.projectId}
           canAdmin={current?.canAdmin ?? false}
           funnels={project.funnels}
+          editor={route.editor}
+          {openEditor}
+          onfunnelschanged={reloadAnalytics}
           {createWebhook}
         />{/key}
+    {:else if route.section === 'campaigns' || route.section === 'templates'}
+      {#if current?.canAdmin}{#key [route.projectId, route.section, JSON.stringify(route.editor)].join('/')}<CampaignsScreen
+            projectId={route.projectId}
+            section={route.section}
+            editor={route.editor}
+            {openEditor}
+            funnels={project.funnels}
+            onfunnelschanged={reloadAnalytics}
+          />{/key}
+      {:else}<p class="cm-surface cm-empty">Project administrator access required.</p>{/if}
     {:else if route.section === 'events'}{#key route.projectId}<EventsScreen
           projectId={route.projectId}
           projectName={project.name}

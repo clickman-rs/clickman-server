@@ -1,6 +1,15 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { Button, Panel } from '../ui/index';
+  import { getEventChoices } from '../events/options';
+  const readOptions = getEventChoices();
+  const confirmedOptions = $derived(readOptions().filter((o) => o.key.startsWith('host:')));
+  import ResourcePicker from '../ui/ResourcePicker.svelte';
+  import EditorDialog from '../ui/EditorDialog.svelte';
+  import FunnelEditor from '../funnels/FunnelEditor.svelte';
+  import { createMutation } from 'cachebay/svelte';
+  import { SaveFunnelDocument } from '../graphql/generated';
+  import { dataOrThrow } from '../graphql/errors';
   import EventFilterFields from '../ui/EventFilterFields.svelte';
   import { duration, filterDraft, filterDefinition } from '../ui/forms';
   import { errorMessage } from '../graphql/errors';
@@ -11,6 +20,8 @@
     fireExisting = false,
     busy,
     funnels,
+    projectId,
+    onfunnelschanged,
     onsave,
     oncancel,
   }: {
@@ -18,6 +29,8 @@
     fireExisting?: boolean;
     busy: boolean;
     funnels: { key: string; name: string }[];
+    projectId: string;
+    onfunnelschanged: () => Promise<void>;
     onsave: (definition: SegmentDefinition, fireExisting: boolean) => Promise<void>;
     oncancel: () => void;
   } = $props();
@@ -26,6 +39,12 @@
   let name = $state(initial?.name ?? '');
   let key = $state(initial?.key ?? '');
   let kind = $state<SegmentDefinition['rule']['kind']>(rule?.kind ?? 'event');
+  let confirmed = $state(rule?.kind === 'event' && rule.confirmed === true);
+  let confirmedName = $state(
+    rule?.kind === 'event' && rule.confirmed && typeof rule.filter.event === 'string'
+      ? rule.filter.event
+      : '',
+  );
   let entry = $state(
     filterDraft(
       rule?.kind === 'event'
@@ -51,6 +70,9 @@
   let excludeLater = $state(rule?.kind === 'funnel' ? (rule.exclude_later ?? false) : false);
   let backfill = $state(untrack(() => fireExisting));
   let error = $state('');
+  let addingFunnel = $state(false),
+    savingFunnel = $state(false);
+  const saveFunnel = createMutation({ query: SaveFunnelDocument });
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
@@ -77,7 +99,10 @@
           range: duration(range),
         };
       } else {
-        rule = { kind, filter: filterDefinition(entry), range: duration(range) };
+        if (confirmed && !confirmedName) throw Error('Choose a confirmed event.');
+        rule = confirmed
+          ? { kind, confirmed: true, filter: { event: confirmedName }, range: duration(range) }
+          : { kind, filter: filterDefinition(entry), range: duration(range) };
       }
       await onsave({ key, name, rule }, backfill);
     } catch (cause) {
@@ -112,13 +137,14 @@
         </select></label
       >
       {#if kind === 'funnel'}
-        <label
-          >Funnel<select bind:value={funnelKey} required
-            ><option value="">Select a funnel</option>
-            {#each funnels as funnel}<option value={funnel.key}>{funnel.name}</option
-              >{/each}</select
-          ></label
-        >
+        <ResourcePicker
+          label="Funnel"
+          value={funnelKey}
+          options={funnels}
+          onchange={(key) => (funnelKey = key)}
+          createLabel="Create funnel"
+          oncreate={() => (addingFunnel = true)}
+        />
         <label
           >Stage (1-based)<input
             type="number"
@@ -141,9 +167,30 @@
         >
       {:else}
         <label>Lookback range<input bind:value={range} required pattern="[1-9][0-9]*[hd]" /></label>
-        <div class="cm:rounded-lg cm:border cm:border-line cm:bg-canvas cm:p-3 cm:sm:col-span-2">
-          <EventFilterFields bind:filter={entry} />
-        </div>
+        {#if kind === 'event' && (confirmedOptions.length || confirmed)}
+          <label
+            >Event source<select
+              value={confirmed ? 'confirmed' : 'tracked'}
+              onchange={(e) => (confirmed = e.currentTarget.value === 'confirmed')}
+            >
+              <option value="tracked">Analytics events</option><option value="confirmed"
+                >Confirmed events</option
+              ></select
+            ></label
+          >
+        {/if}
+        {#if kind === 'event' && confirmed}
+          <ResourcePicker
+            label="Confirmed event"
+            value={confirmedName ? 'host:' + confirmedName : ''}
+            options={confirmedOptions}
+            onchange={(key) => (confirmedName = key.slice(5))}
+          />
+        {:else}<div
+            class="cm:rounded-lg cm:border cm:border-line cm:bg-canvas cm:p-3 cm:sm:col-span-2"
+          >
+            <EventFilterFields bind:filter={entry} />
+          </div>{/if}
         {#if kind === 'inactive_after'}
           <div class="cm:rounded-lg cm:border cm:border-line cm:bg-canvas cm:p-3 cm:sm:col-span-2">
             <EventFilterFields
@@ -179,3 +226,24 @@
     </fieldset>
   </form>
 </Panel>
+{#if addingFunnel}<EditorDialog
+    label="Create funnel"
+    busy={savingFunnel}
+    oncancel={() => (addingFunnel = false)}
+  >
+    <FunnelEditor
+      busy={savingFunnel}
+      oncancel={() => (addingFunnel = false)}
+      onsave={async (definition) => {
+        savingFunnel = true;
+        try {
+          dataOrThrow(await saveFunnel.execute({ projectId, definition }));
+          await onfunnelschanged();
+          funnelKey = definition.key;
+          addingFunnel = false;
+        } finally {
+          savingFunnel = false;
+        }
+      }}
+    />
+  </EditorDialog>{/if}

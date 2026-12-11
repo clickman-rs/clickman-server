@@ -22,3 +22,19 @@ query Analytics($id: UUID!) {
 mutation RefreshAnalytics($projectId: UUID!) {
   refreshAnalytics(projectId: $projectId)
 }
+
+mutation RequestAnalyticsRefresh($projectId: UUID!) {
+  requestAnalyticsRefresh(projectId: $projectId) {
+    id
+    status
+    error
+  }
+}
+
+query AnalyticsRefresh($projectId: UUID!, $id: UUID!) {
+  analyticsRefresh(projectId: $projectId, id: $id) {
+    id
+    status
+    error
+  }
+}

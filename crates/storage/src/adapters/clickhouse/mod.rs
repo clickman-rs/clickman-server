@@ -108,6 +108,21 @@ impl AnalyticsAdapter for ClickHouseAdapter {
     fn name(&self) -> &'static str {
         "clickhouse"
     }
+    async fn seed_segment_archive(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        project: Uuid,
+        event: &str,
+        cursor: Option<Uuid>,
+        from: DateTime<Utc>,
+    ) -> Result<(Option<Uuid>, bool)> {
+        let rows=Self::bounded("import segment history",self.client.query("SELECT ?fields FROM events FINAL WHERE project_id=? AND event=? AND external_id<>'*' AND (? OR message_id>?) AND occurred_at>=fromUnixTimestamp64Milli(?) ORDER BY message_id LIMIT 256")
+          .bind(project).bind(event).bind(cursor.is_none()).bind(cursor.unwrap_or_default()).bind(from.timestamp_millis()).fetch_all::<NativeEvent>()).await?;
+        let last = rows.last().map(|r| r.message_id);
+        let values:Vec<_>=rows.iter().map(|r|Ok(json!({"id":r.message_id,"external_id":r.external_id,"event":r.event,"at":r.occurred_at,"props":serde_json::from_str::<Value>(&r.properties).map_err(|e|Error::Invalid(e.to_string()))?,"ctx":serde_json::from_str::<Value>(&r.context).map_err(|e|Error::Invalid(e.to_string()))?}))).collect::<Result<_>>()?;
+        tx.execute_raw(sql("SELECT clickman_capture_segment_facts($1,false,COALESCE(jsonb_agg(jsonb_build_object('id',n.id,'external_id',n.external_id,'event',n.event,'occurred_at',n.at,'fields',clickman_event_fields(n.props,n.ctx))),'[]'),false) FROM jsonb_to_recordset($2) n(id uuid,external_id text,event text,at timestamptz,props jsonb,ctx jsonb) JOIN clickman_actors a ON a.project_id=$1 AND a.external_id=n.external_id",vec![project.into(),json!(values).into()])).await?;
+        Ok((last, rows.len() == 256))
+    }
     async fn observations(
         &self,
         metadata: &MetadataStore,
@@ -194,10 +209,10 @@ impl AnalyticsAdapter for ClickHouseAdapter {
         let mut processed = 0;
         loop {
             let tx = metadata.db.begin().await?;
-            let p = lock_project(&tx, project).await?;
+            let p = crate::lock_rotation(&tx, project).await?;
             let settings: ProjectSettings =
                 serde_json::from_value(p.settings).map_err(|e| Error::Invalid(e.to_string()))?;
-            let raw = tx.query_all_raw(sql("SELECT message_id,external_id,source,event,occurred_at,received_at,properties,context FROM clickman_events WHERE project_id=$1 AND rotated_at IS NULL AND received_at<=$2 ORDER BY received_at,message_id LIMIT 2000", vec![project.into(), (now-Duration::seconds(settings.rotation_lag_seconds.into())).into()])).await?;
+            let raw = tx.query_all_raw(sql("SELECT message_id,external_id,source,event,occurred_at,received_at,properties,context FROM clickman_events WHERE origin='event' AND project_id=$1 AND rotated_at IS NULL AND received_at<=$2 ORDER BY received_at,message_id LIMIT 2000", vec![project.into(), (now-Duration::seconds(settings.rotation_lag_seconds.into())).into()])).await?;
             if raw.is_empty() {
                 tx.commit().await?;
                 break;
@@ -218,6 +233,8 @@ impl AnalyticsAdapter for ClickHouseAdapter {
                     })
                 })
                 .collect::<Result<_>>()?;
+            let ids: Vec<_> = rows.iter().map(|r| r.message_id).collect();
+            tx.execute_raw(sql("SELECT clickman_capture_segment_facts($1,false,COALESCE(jsonb_agg(jsonb_build_object('id',n.message_id,'external_id',n.external_id,'event',n.event,'occurred_at',n.occurred_at,'fields',clickman_event_fields(n.properties,n.context))),'[]'),false) FROM clickman_events n JOIN clickman_segment_sources s ON s.project_id=n.project_id AND NOT s.confirmed AND s.event=n.event AND s.phase<>'dormant' WHERE n.project_id=$1 AND n.origin='event' AND n.external_id<>'*' AND n.message_id IN(SELECT value::uuid FROM jsonb_array_elements_text($2))",vec![project.into(),json!(ids).into()])).await?;
             let first: Vec<_> = rows.iter().map(|r| json!({"external_id":r.external_id,"first_seen_on":r.occurred_at.date_naive()})).collect();
             tx.execute_raw(sql("INSERT INTO clickman_actors(project_id,external_id,first_seen_on) SELECT $1,external_id,min(first_seen_on) FROM jsonb_to_recordset($2) AS a(external_id text,first_seen_on date) GROUP BY external_id ON CONFLICT(project_id,external_id) DO UPDATE SET first_seen_on=CASE WHEN clickman_actors.has_events THEN LEAST(clickman_actors.first_seen_on,EXCLUDED.first_seen_on) ELSE EXCLUDED.first_seen_on END,has_events=true", vec![project.into(),json!(first).into()])).await?;
             crate::identity::propagate_cohorts(&tx, project).await?;
@@ -229,8 +246,7 @@ impl AnalyticsAdapter for ClickHouseAdapter {
                 insert.end().await
             })
             .await?;
-            let ids: Vec<_> = rows.iter().map(|r| r.message_id).collect();
-            tx.execute_raw(sql("UPDATE clickman_events SET rotated_at=$3 WHERE project_id=$1 AND message_id IN (SELECT value::uuid FROM jsonb_array_elements_text($2))",vec![project.into(),json!(ids).into(),now.into()])).await?;
+            tx.execute_raw(sql("UPDATE clickman_events SET rotated_at=$3 WHERE origin='event' AND project_id=$1 AND message_id IN (SELECT value::uuid FROM jsonb_array_elements_text($2))",vec![project.into(),json!(ids).into(),now.into()])).await?;
             tx.commit().await?;
             processed += rows.len() as u64;
             if rows.len() < 2000 {
@@ -247,7 +263,7 @@ impl AnalyticsAdapter for ClickHouseAdapter {
     ) -> Result<u64> {
         Self::independent(metadata)?;
         let tx = metadata.db.begin().await?;
-        let p = lock_project(&tx, project).await?;
+        let p = crate::lock_rotation(&tx, project).await?;
         let settings: ProjectSettings =
             serde_json::from_value(p.settings).map_err(|e| Error::Invalid(e.to_string()))?;
         if let Some(days) = settings.retention_days {
@@ -257,8 +273,14 @@ impl AnalyticsAdapter for ClickHouseAdapter {
                 .expect("valid month");
             Self::bounded("retention", self.client.query("ALTER TABLE events DELETE WHERE project_id=? AND toDate(occurred_at) < toDate(?) SETTINGS mutations_sync=2").bind(project).bind(boundary.to_string()).execute()).await?;
         }
-        let count = tx.execute_raw(sql("DELETE FROM clickman_events e WHERE e.project_id=$1 AND e.rotated_at IS NOT NULL AND e.received_at<$2 AND NOT EXISTS(SELECT 1 FROM clickman_deliveries d WHERE d.project_id=e.project_id AND d.message_id=e.message_id AND d.completed_at IS NULL)",vec![project.into(),(now-Duration::days(settings.dedup_window_days.into())).into()])).await?.rows_affected();
+        let count = crate::adapters::prune_inbox(
+            &tx,
+            project,
+            now - Duration::days(settings.dedup_window_days.into()),
+        )
+        .await?;
         tx.commit().await?;
+        metadata.prune_segment_index(project, now).await?;
         Ok(count)
     }
     async fn erase(
@@ -275,6 +297,7 @@ impl AnalyticsAdapter for ClickHouseAdapter {
             ));
         }
         let tx = metadata.db.begin().await?;
+        crate::lock_rotation(&tx, project).await?;
         lock_project(&tx, project).await?;
         let family = crate::identity::identity_family(&tx, project, external).await?;
         Self::bounded("erasure", self.client.query("ALTER TABLE events DELETE WHERE project_id=? AND external_id IN ? SETTINGS mutations_sync=2").bind(project).bind(family).execute()).await?;

@@ -1,6 +1,9 @@
 <script lang="ts">
   import { createQuery, createMutation } from 'cachebay/svelte';
   import { Button, Panel } from '../ui/index';
+  import SegmentForm from './SegmentForm.svelte';
+  import EditorDialog from '../ui/EditorDialog.svelte';
+  import ResourcePicker from '../ui/ResourcePicker.svelte';
   import type { createAction } from '../ui/action.svelte';
   import { pollVisible } from '../graphql/poll.svelte';
   import {
@@ -22,12 +25,18 @@
   let {
     projectId,
     segments,
+    funnels,
+    onfunnelschanged,
+    onsegmentschanged,
     canAdmin,
     action,
     createWebhook,
   }: {
     projectId: string;
     segments: { id: string; name: string }[];
+    funnels: { key: string; name: string }[];
+    onfunnelschanged: () => Promise<void>;
+    onsegmentschanged: () => Promise<void>;
     canAdmin: boolean;
     action: ReturnType<typeof createAction>;
     createWebhook?: WebhookCreator;
@@ -49,6 +58,17 @@
     query: ReplayWebhookDocument,
   });
   let hookSegment = $state('');
+  let editing = $state(false),
+    addingSegment = $state(false),
+    savingSegment = $state(false);
+  function close() {
+    editing = false;
+    hookSegment = '';
+    hookName = '';
+    hookKind = 'webhook';
+    hookUrl = '';
+    signing = '';
+  }
   let hookName = $state('');
   let hookKind = $state('webhook');
   let hookUrl = $state('');
@@ -96,10 +116,8 @@
             },
           }),
         );
-      signing = '';
-      hookName = '';
-      hookUrl = '';
       await reload();
+      close();
     });
   }
   async function deleteHook(id: string) {
@@ -125,6 +143,9 @@
   title="Webhooks and Zapier"
   note="Send each segment entry to a receiver or a Zapier Catch Hook."
 >
+  {#snippet actions()}<Button size="sm" variant="secondary" onclick={() => (editing = true)}
+      >+ New webhook</Button
+    >{/snippet}
   {#if hooks.error}<p role="alert" class="cm-error cm:mx-5 cm:mb-4">
       {errorMessage(hooks.error)}
     </p>{/if}
@@ -140,17 +161,20 @@
           >
         </li>{/each}
     </ul>{/if}
-  {#if segments.length}
+</Panel>
+{#if editing}
+  <EditorDialog label="New webhook" busy={action.busy} oncancel={close}>
+    {#if action.error}<p role="alert" class="cm-error">{action.error}</p>{/if}
     <form onsubmit={submitHook} class="cm-panel-body {webhooks.length ? 'cm:pt-4' : ''}">
       <fieldset disabled={action.busy} class="cm:grid cm:gap-4 cm:sm:grid-cols-2">
-        <label
-          >Segment<select bind:value={hookSegment} required
-            ><option value="">Select a segment</option
-            >{#each segments as segment (segment.id)}<option value={segment.id}
-                >{segment.name}</option
-              >{/each}</select
-          ></label
-        >
+        <ResourcePicker
+          label="Segment"
+          value={hookSegment}
+          options={segments.map((s) => ({ key: s.id, name: s.name }))}
+          onchange={(id) => (hookSegment = id)}
+          createLabel="Create segment"
+          oncreate={() => (addingSegment = true)}
+        />
         <label>Webhook name<input bind:value={hookName} required maxlength="100" /></label>
         <label
           >Receiver<select bind:value={hookKind}
@@ -187,13 +211,33 @@
               : 'Receivers get a stable X-Clickman-Event-Id and an HMAC signature. Delivery is at least once; use the event ID to deduplicate. Set the referenced secret on your worker.'}
           </p>
         </div>
-        <div><Button type="submit">Add webhook</Button></div>
+        <div class="cm-buttons">
+          <Button type="submit" disabled={!hookSegment}>Add webhook</Button><Button
+            variant="secondary"
+            onclick={close}>Cancel</Button
+          >
+        </div>
       </fieldset>
     </form>
-  {:else}<p class="cm-panel-body cm:text-muted">
-      Create a segment first: a webhook fires when someone enters it.
-    </p>{/if}
-</Panel>
+  </EditorDialog>{/if}
+{#if addingSegment}<EditorDialog
+    label="Create segment"
+    busy={savingSegment}
+    oncancel={() => (addingSegment = false)}
+  >
+    <SegmentForm
+      {projectId}
+      {funnels}
+      {onfunnelschanged}
+      bind:busy={savingSegment}
+      oncancel={() => (addingSegment = false)}
+      onsaved={async (id) => {
+        await onsegmentschanged();
+        hookSegment = id;
+        addingSegment = false;
+      }}
+    />
+  </EditorDialog>{/if}
 {#if webhooks.length || logs.length}<Panel title="Delivery log">
     <div class="cm-flush">
       <table>

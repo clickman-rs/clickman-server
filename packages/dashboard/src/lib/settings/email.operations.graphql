@@ -1,0 +1,18 @@
+query EmailSettings($id: UUID!) {
+  project(id: $id) {
+    id
+    emailSettings
+  }
+}
+query EmailProviderStreams($id: UUID!, $adapter: String!) {
+  project(id: $id) {
+    id
+    emailProviderStreams(adapter: $adapter)
+  }
+}
+mutation SaveEmailCredential($id: UUID!, $adapter: String!, $token: String!) {
+  saveEmailCredential(projectId: $id, adapter: $adapter, token: $token)
+}
+mutation SaveEmailStream($id: UUID!, $definition: JSON!) {
+  saveEmailStream(projectId: $id, definition: $definition)
+}

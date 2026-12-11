@@ -1,4 +1,16 @@
 query Segments($id: UUID!) {
+  segmentWorkerStatus(projectId: $id) {
+    pending
+    oldest
+    building
+    failures {
+      id
+      lane
+      attempts
+      error
+      nextAt
+    }
+  }
   project(id: $id) {
     id
     segments {
@@ -13,6 +25,9 @@ query Segments($id: UUID!) {
       evaluatedAt
     }
   }
+}
+mutation RetrySegmentBatch($projectId: UUID!, $id: UUID!) {
+  retrySegmentBatch(projectId: $projectId, id: $id)
 }
 query Webhooks($id: UUID!) {
   project(id: $id) {

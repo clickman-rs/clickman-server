@@ -4,10 +4,17 @@ use async_graphql::{
     connection::{Connection, Edge},
 };
 use chrono::{DateTime, Utc};
+use clickman_campaigns::{
+    actions::Registry, campaigns, mail, reports as campaign_reports, templates,
+};
 use clickman_storage::{Access, Error as StorageError, ProjectSettings, Role, Storage};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
+
+mod refresh;
+pub use refresh::DeferredAnalyticsRefresh;
+use refresh::{AnalyticsRefresh, SegmentWorkerStatus};
 
 pub type ClickmanSchema = Schema<Query, Mutation, EmptySubscription>;
 
@@ -53,7 +60,11 @@ pub fn sdl() -> String {
 }
 
 pub fn schema(storage: Storage) -> ClickmanSchema {
+    schema_with_registry(storage, Registry::default())
+}
+pub fn schema_with_registry(storage: Storage, registry: Registry) -> ClickmanSchema {
     Schema::build(Query, Mutation, EmptySubscription)
+        .data(registry)
         .data(storage)
         .limit_depth(10)
         .limit_complexity(1000)
@@ -133,6 +144,38 @@ impl Query {
         read(ctx, id)?;
         Ok(Project::from(store(ctx)?.project(id).await.map_err(error)?))
     }
+    async fn segment_worker_status(
+        &self,
+        ctx: &Context<'_>,
+        project_id: Uuid,
+    ) -> async_graphql::Result<SegmentWorkerStatus> {
+        read(ctx, project_id)?;
+        let status = store(ctx)?
+            .segment_worker_status(project_id)
+            .await
+            .map_err(error)?;
+        serde_json::from_value(status).map_err(|cause| {
+            error(StorageError::Backend {
+                operation: "read segment worker status",
+                source: Box::new(cause),
+            })
+        })
+    }
+    async fn analytics_refresh(
+        &self,
+        ctx: &Context<'_>,
+        project_id: Uuid,
+        id: Uuid,
+    ) -> async_graphql::Result<Option<AnalyticsRefresh>> {
+        admin(ctx, project_id)?;
+        store(ctx)?
+            .analytics_refresh(project_id, id)
+            .await
+            .map_err(error)?
+            .map(AnalyticsRefresh::try_from)
+            .transpose()
+            .map_err(error)
+    }
     /// The events the SDKs record themselves (`protocol/standard-events.json`),
     /// in catalog format. Application catalogs cannot redeclare them.
     async fn standard_catalog(&self, ctx: &Context<'_>) -> async_graphql::Result<Json<Value>> {
@@ -192,6 +235,65 @@ impl Project {
 }
 #[ComplexObject]
 impl Project {
+    /// Business events confirmed by the embedding application's authenticated backend.
+    async fn confirmed_events(&self, ctx: &Context<'_>) -> async_graphql::Result<Json<Value>> {
+        self.read(ctx)?;
+        Ok(Json(serde_json::json!(
+            ctx.data::<Registry>()?.events(self.uuid)
+        )))
+    }
+    async fn email_settings(&self, ctx: &Context<'_>) -> async_graphql::Result<Json<Value>> {
+        self.admin(ctx)?;
+        ctx.data::<Registry>()?
+            .adapters
+            .settings(store(ctx)?, self.uuid)
+            .await
+            .map(Json)
+            .map_err(error)
+    }
+    async fn email_provider_streams(
+        &self,
+        ctx: &Context<'_>,
+        adapter: String,
+    ) -> async_graphql::Result<Json<Value>> {
+        self.admin(ctx)?;
+        let list = ctx
+            .data::<Registry>()?
+            .adapters
+            .choices(store(ctx)?, self.uuid, &adapter)
+            .await
+            .map_err(error)?;
+        Ok(Json(serde_json::json!(list)))
+    }
+    async fn campaign_workspace(&self, ctx: &Context<'_>) -> async_graphql::Result<Json<Value>> {
+        self.admin(ctx)?;
+        let registry = ctx.data::<Registry>()?;
+        let email_sample = registry.template_sample();
+        Ok(Json(
+            serde_json::json!({"actions":registry.catalog(self.uuid),"host_events":registry.events(self.uuid),
+            "sample":email_sample,"samples":{"email":email_sample,"in_app":registry.in_app_sample()},
+            "email":registry.adapters.settings(store(ctx)?,self.uuid).await.map_err(error)?,
+            "templates":campaign_reports::templates(store(ctx)?,self.uuid).await.map_err(error)?,
+            "campaigns":campaign_reports::definitions(store(ctx)?,self.uuid).await.map_err(error)?}),
+        ))
+    }
+    async fn campaign_history(
+        &self,
+        ctx: &Context<'_>,
+        campaign_id: Uuid,
+        kind: String,
+        #[graphql(default)] offset: i32,
+    ) -> async_graphql::Result<Vec<Json<Value>>> {
+        self.admin(ctx)?;
+        Ok(
+            campaign_reports::history(store(ctx)?, self.uuid, campaign_id, &kind, offset)
+                .await
+                .map_err(error)?
+                .into_iter()
+                .map(Json)
+                .collect(),
+        )
+    }
     async fn segments(&self, ctx: &Context<'_>) -> async_graphql::Result<Vec<Segment>> {
         self.read(ctx)?;
         Ok(store(ctx)?
@@ -502,6 +604,176 @@ impl From<ProjectRole> for Role {
 pub struct Mutation;
 #[Object]
 impl Mutation {
+    async fn save_email_credential(
+        &self,
+        ctx: &Context<'_>,
+        project_id: Uuid,
+        adapter: String,
+        #[graphql(secret)] token: String,
+    ) -> async_graphql::Result<bool> {
+        admin(ctx, project_id)?;
+        ctx.data::<Registry>()?
+            .adapters
+            .save_token(store(ctx)?, project_id, &adapter, &token)
+            .await
+            .map_err(error)?;
+        Ok(true)
+    }
+    async fn save_email_stream(
+        &self,
+        ctx: &Context<'_>,
+        project_id: Uuid,
+        definition: Json<Value>,
+    ) -> async_graphql::Result<bool> {
+        admin(ctx, project_id)?;
+        let stream = serde_json::from_value(definition.0)
+            .map_err(|_| error(StorageError::Invalid("invalid stream".into())))?;
+        ctx.data::<Registry>()?
+            .adapters
+            .bind(store(ctx)?, project_id, &stream, false)
+            .await
+            .map_err(error)?;
+        Ok(true)
+    }
+    async fn set_email_contact(
+        &self,
+        ctx: &Context<'_>,
+        project_id: Uuid,
+        recipient: String,
+        #[graphql(secret)] address: String,
+        marketing: bool,
+    ) -> async_graphql::Result<bool> {
+        admin(ctx, project_id)?;
+        if ctx.data::<Registry>()?.mail.is_some() {
+            return Err(error(StorageError::Invalid(
+                "the host manages contact addresses".into(),
+            )));
+        }
+        mail::save_contact(store(ctx)?, project_id, &recipient, &address, marketing)
+            .await
+            .map_err(error)?;
+        Ok(true)
+    }
+    async fn save_campaign(
+        &self,
+        ctx: &Context<'_>,
+        project_id: Uuid,
+        definition: Json<Value>,
+    ) -> async_graphql::Result<Uuid> {
+        admin(ctx, project_id)?;
+        let campaign = serde_json::from_value(definition.0)
+            .map_err(|e| error(StorageError::Invalid(e.to_string())))?;
+        campaigns::save(
+            store(ctx)?,
+            ctx.data::<Registry>()?,
+            project_id,
+            &campaign,
+            false,
+            Utc::now(),
+        )
+        .await
+        .map_err(error)
+    }
+    async fn set_campaign_state(
+        &self,
+        ctx: &Context<'_>,
+        project_id: Uuid,
+        id: Uuid,
+        state: String,
+    ) -> async_graphql::Result<bool> {
+        admin(ctx, project_id)?;
+        campaigns::set_state(
+            store(ctx)?,
+            ctx.data::<Registry>()?,
+            project_id,
+            id,
+            &state,
+            Utc::now(),
+        )
+        .await
+        .map_err(error)?;
+        Ok(true)
+    }
+    async fn save_message_template(
+        &self,
+        ctx: &Context<'_>,
+        project_id: Uuid,
+        key: String,
+        definition: Json<Value>,
+        #[graphql(secret)] variables: Option<Json<Value>>,
+    ) -> async_graphql::Result<bool> {
+        admin(ctx, project_id)?;
+        let template = serde_json::from_value(definition.0)
+            .map_err(|e| error(StorageError::Invalid(e.to_string())))?;
+        let registry = ctx.data::<Registry>()?;
+        let sample = variables.map_or_else(|| registry.template_sample(), |v| v.0);
+        templates::save_version(
+            store(ctx)?,
+            registry,
+            project_id,
+            &key,
+            &template,
+            Some(&sample),
+            Utc::now(),
+        )
+        .await
+        .map_err(error)?;
+        Ok(true)
+    }
+    async fn preview_message_template(
+        &self,
+        ctx: &Context<'_>,
+        project_id: Uuid,
+        definition: Json<Value>,
+        variables: Json<Value>,
+    ) -> async_graphql::Result<Json<Value>> {
+        admin(ctx, project_id)?;
+        let template: templates::Template = serde_json::from_value(definition.0)
+            .map_err(|e| error(StorageError::Invalid(e.to_string())))?;
+        if let templates::Template::Email { stream, .. } = &template {
+            mail::stream(store(ctx)?.connection(), project_id, stream)
+                .await
+                .map_err(error)?;
+        }
+        template
+            .render(ctx.data::<Registry>()?, project_id, &variables.0)
+            .map(Json)
+            .map_err(error)
+    }
+    async fn send_test_message_template(
+        &self,
+        ctx: &Context<'_>,
+        project_id: Uuid,
+        definition: Json<Value>,
+        #[graphql(secret)] email: String,
+        #[graphql(secret)] variables: Json<Value>,
+    ) -> async_graphql::Result<bool> {
+        admin(ctx, project_id)?;
+        let template = serde_json::from_value(definition.0)
+            .map_err(|e| error(StorageError::Invalid(e.to_string())))?;
+        templates::send_test(
+            store(ctx)?,
+            ctx.data::<Registry>()?,
+            project_id,
+            &template,
+            &email,
+            &variables.0,
+        )
+        .await
+        .map_err(error)?;
+        Ok(true)
+    }
+    async fn retry_campaign_job(
+        &self,
+        ctx: &Context<'_>,
+        project_id: Uuid,
+        id: Uuid,
+    ) -> async_graphql::Result<bool> {
+        admin(ctx, project_id)?;
+        campaign_reports::retry(store(ctx)?, project_id, id, Utc::now())
+            .await
+            .map_err(error)
+    }
     async fn save_segment(
         &self,
         ctx: &Context<'_>,
@@ -511,6 +783,23 @@ impl Mutation {
         #[graphql(default = false)] fire_existing: bool,
     ) -> async_graphql::Result<Segment> {
         admin(ctx, project_id)?;
+        if definition
+            .0
+            .pointer("/rule/confirmed")
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
+            let name = definition
+                .0
+                .pointer("/rule/filter/event")
+                .and_then(Value::as_str);
+            let registry = ctx.data::<Registry>()?;
+            if !name.is_some_and(|n| registry.events(project_id).contains_key(n)) {
+                return Err(error(StorageError::Invalid(
+                    "choose a registered confirmed event".into(),
+                )));
+            }
+        }
         Ok(store(ctx)?
             .save_segment(project_id, definition.0, enabled, fire_existing)
             .await
@@ -782,6 +1071,31 @@ impl Mutation {
             .await
             .map_err(error)
     }
+    async fn retry_segment_batch(
+        &self,
+        ctx: &Context<'_>,
+        project_id: Uuid,
+        id: Uuid,
+    ) -> async_graphql::Result<bool> {
+        admin(ctx, project_id)?;
+        store(ctx)?
+            .retry_segment_batch(project_id, id)
+            .await
+            .map_err(error)
+    }
+    async fn request_analytics_refresh(
+        &self,
+        ctx: &Context<'_>,
+        project_id: Uuid,
+    ) -> async_graphql::Result<AnalyticsRefresh> {
+        admin(ctx, project_id)?;
+        store(ctx)?
+            .request_analytics_refresh(project_id)
+            .await
+            .map_err(error)?
+            .try_into()
+            .map_err(error)
+    }
     async fn refresh_analytics(
         &self,
         ctx: &Context<'_>,
@@ -789,18 +1103,17 @@ impl Mutation {
     ) -> async_graphql::Result<bool> {
         admin(ctx, project_id)?;
         let storage = store(ctx)?;
-        let now = Utc::now();
-        storage.rotate(project_id, now).await.map_err(error)?;
-        storage.prune(project_id, now).await.map_err(error)?;
-        storage
-            .refresh_reports(project_id, now)
+        let job = storage
+            .request_legacy_analytics_refresh(project_id)
             .await
             .map_err(error)?;
-        storage
-            .evaluate_segments(project_id, now)
+        if let Some(deferred) = ctx.data_opt::<DeferredAnalyticsRefresh>() {
+            deferred.record(ctx, project_id, job.id).await;
+            return Ok(false);
+        }
+        refresh::wait_standalone(storage, project_id, job.id)
             .await
-            .map_err(error)?;
-        Ok(true)
+            .map_err(error)
     }
     async fn save_mixpanel_destination(
         &self,

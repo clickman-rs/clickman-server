@@ -1,3 +1,4 @@
+mod runtime;
 use chrono::{DateTime, Utc};
 use clickman_destinations::{Dispatcher, WebhookSender};
 use clickman_storage::{Result, Storage};
@@ -9,6 +10,7 @@ pub struct Jobs {
     storage: Storage,
     dispatcher: Arc<dyn Dispatcher>,
     webhooks: WebhookSender,
+    registry: clickman_campaigns::actions::Registry,
 }
 
 impl Jobs {
@@ -17,15 +19,42 @@ impl Jobs {
             storage,
             dispatcher,
             webhooks: WebhookSender::default(),
+            registry: Default::default(),
         }
+    }
+    pub fn registry(&self) -> &clickman_campaigns::actions::Registry {
+        &self.registry
     }
     pub fn with_dispatcher(mut self, dispatcher: Arc<dyn Dispatcher>) -> Self {
         self.dispatcher = dispatcher;
         self
     }
     pub fn with_webhook_sender(mut self, sender: WebhookSender) -> Self {
+        self.registry.replace_webhook_sender(sender.clone());
         self.webhooks = sender;
         self
+    }
+    pub fn with_registry(mut self, registry: clickman_campaigns::actions::Registry) -> Self {
+        self.registry = registry;
+        self
+    }
+    pub async fn campaign_tick(&self, project: Uuid, now: DateTime<Utc>) -> Result<u64> {
+        clickman_campaigns::worker::tick(&self.storage, &self.registry, project, now).await
+    }
+    pub async fn run_campaigns(&self) {
+        loop {
+            match self.storage.projects().await {
+                Ok(projects) => {
+                    for p in projects {
+                        if let Err(error) = self.campaign_tick(p.id, Utc::now()).await {
+                            tracing::error!(project=%p.id,%error,"campaign processing failed");
+                        }
+                    }
+                }
+                Err(error) => tracing::error!(%error,"cannot load campaign projects"),
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
     }
     pub async fn deliver_webhooks(&self, project: Uuid, now: DateTime<Utc>) -> Result<u64> {
         let mut count = 0;
@@ -39,7 +68,7 @@ impl Jobs {
                 .await
             {
                 Ok(status) if (200..300).contains(&status) => {
-                    delivery.complete(status, Utc::now()).await?;
+                    delivery.complete(status, now).await?;
                     count += 1;
                 }
                 Ok(status) => {
@@ -47,13 +76,13 @@ impl Jobs {
                         .retry(
                             Some(status),
                             "receiver returned an unsuccessful HTTP status",
-                            Utc::now(),
+                            now,
                         )
                         .await?;
                 }
                 Err(error) => {
                     tracing::warn!(%project,webhook_id=%delivery.webhook.id,%error,"webhook will be retried");
-                    delivery.retry(None, &error.to_string(), Utc::now()).await?;
+                    delivery.retry(None, &error.to_string(), now).await?;
                 }
             }
         }
@@ -63,7 +92,9 @@ impl Jobs {
         let count = self.storage.rotate(project, now).await?;
         self.storage.prune(project, now).await?;
         self.storage.refresh_reports(project, now).await?;
-        self.storage.evaluate_segments(project, now).await?;
+        if self.storage.segment_mode(project).await? != "live" {
+            self.storage.evaluate_segments(project, now).await?;
+        }
         Ok(count)
     }
     pub async fn deliver(&self, project: Uuid, now: DateTime<Utc>) -> Result<u64> {

@@ -82,7 +82,7 @@ impl MetadataStore {
         // Set-based backfill stays in the same locked project transaction.
         tx.execute_raw(sql(
             "INSERT INTO clickman_deliveries(project_id,destination_id,message_id)
-             SELECT $1,$2,message_id FROM clickman_events WHERE project_id=$1
+             SELECT $1,$2,message_id FROM clickman_events WHERE origin='event' AND properties IS NOT NULL AND project_id=$1
              ON CONFLICT DO NOTHING",
             vec![project.into(), saved.id.into()],
         ))
@@ -125,7 +125,7 @@ impl MetadataStore {
             tx.commit().await?;
             return Ok(None);
         };
-        let rows=tx.query_all_raw(sql("SELECT e.message_id,e.source,e.occurred_at,e.received_at,e.external_id,e.event,e.properties,e.context FROM clickman_events e JOIN clickman_deliveries d ON d.project_id=e.project_id AND d.message_id=e.message_id WHERE e.project_id=$1 AND d.destination_id=$2 AND d.completed_at IS NULL AND d.next_attempt_at<=$3 AND e.received_at<=$4 ORDER BY e.received_at,e.message_id LIMIT $5",vec![project.into(),destination.id.into(),now.into(),(now-Duration::seconds(settings.rotation_lag_seconds.into())).into(),i64::from(limit).into()])).await?;
+        let rows=tx.query_all_raw(sql("SELECT e.message_id,e.source,e.occurred_at,e.received_at,e.external_id,e.event,e.properties,e.context FROM clickman_events e JOIN clickman_deliveries d ON e.origin='event' AND d.project_id=e.project_id AND d.message_id=e.message_id WHERE e.project_id=$1 AND d.destination_id=$2 AND d.completed_at IS NULL AND d.next_attempt_at<=$3 AND e.received_at<=$4 ORDER BY e.received_at,e.message_id LIMIT $5",vec![project.into(),destination.id.into(),now.into(),(now-Duration::seconds(settings.rotation_lag_seconds.into())).into(),i64::from(limit).into()])).await?;
         let events: Vec<StoredEvent> = rows
             .into_iter()
             .map(|r| {

@@ -8,6 +8,10 @@
   import { errorMessage } from '../graphql/errors';
   import type { Settings } from '../reports';
   import type { DestinationCreator } from '../types';
+  import Button from '../ui/Button.svelte';
+  import Email from './Email.svelte';
+  const groups = ['Keys', 'Email', 'Processing', 'Destinations', 'Erasure'] as const;
+  let group = $state<(typeof groups)[number]>('Keys');
   import Keys from './Keys.svelte';
   import Processing from './Processing.svelte';
   import Destinations from './Destinations.svelte';
@@ -41,14 +45,33 @@
 <div class="cm:grid cm:gap-4">
   {#if query.error}<p role="alert" class="cm-error">{errorMessage(query.error)}</p>{/if}
   {#if data}
-    {#key projectId}<Keys {projectId} {data} onrefresh={refresh} {allowAccessKeys} />{/key}
-    <Processing {projectId} {settings} {onchanged} {maxRetentionDays} />
-    <Destinations
-      {projectId}
-      destinations={data.destinations}
-      onrefresh={refresh}
-      {createDestination}
-    />
-    <Erasure {projectId} {onchanged} />
+    <nav aria-label="Settings categories" class="cm-buttons">
+      {#each groups as name}<Button
+          variant={group === name ? 'secondary' : 'ghost'}
+          size="sm"
+          aria-pressed={group === name}
+          onclick={() => (group = name)}>{name}</Button
+        >{/each}
+    </nav>
+    {#if group === 'Keys'}{#key projectId}<Keys
+          {projectId}
+          {data}
+          onrefresh={refresh}
+          {allowAccessKeys}
+        />{/key}
+    {:else if group === 'Email'}{#key projectId}<Email {projectId} />{/key}
+    {:else if group === 'Processing'}<Processing
+        {projectId}
+        {settings}
+        {onchanged}
+        {maxRetentionDays}
+      />
+    {:else if group === 'Destinations'}<Destinations
+        {projectId}
+        destinations={data.destinations}
+        onrefresh={refresh}
+        {createDestination}
+      />
+    {:else}<Erasure {projectId} {onchanged} />{/if}
   {:else if !query.error}<p role="status" class="cm-empty">Loading project settings…</p>{/if}
 </div>

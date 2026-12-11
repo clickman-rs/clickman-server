@@ -47,6 +47,38 @@ pub fn request_ip(
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
 }
 
+async fn email_receipt(
+    State(engine): State<Engine>,
+    axum::extract::Path((adapter, project)): axum::extract::Path<(String, uuid::Uuid)>,
+    headers: axum::http::HeaderMap,
+    Json(event): Json<serde_json::Value>,
+) -> StatusCode {
+    let secret = headers
+        .get("x-clickman-webhook-secret")
+        .map_or(&[][..], |v| v.as_bytes());
+    if !engine
+        .jobs()
+        .registry()
+        .adapters
+        .verify_hook(project, &adapter, secret)
+    {
+        return StatusCode::UNAUTHORIZED;
+    }
+    match engine
+        .jobs()
+        .registry()
+        .adapters
+        .receive(engine.storage(), project, &adapter, &event)
+        .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT,
+        Err(clickman_storage::Error::Invalid(_)) => StatusCode::BAD_REQUEST,
+        Err(e) => {
+            tracing::error!(%e,"could not persist provider receipt");
+            StatusCode::SERVICE_UNAVAILABLE
+        }
+    }
+}
 pub fn router(engine: Engine) -> Router {
     let [
         (batch_method, batch_path),
@@ -74,6 +106,10 @@ pub fn router(engine: Engine) -> Router {
         );
     Router::new()
         .merge(public)
+        .route(
+            "/webhooks/{adapter}/{project}",
+            axum::routing::post(email_receipt),
+        )
         .route(graphql_path, on(graphql_method, graphql))
         .route(health_path, on(health_method, health))
         .layer(DefaultBodyLimit::max(MAX_WIRE_BYTES))
@@ -171,8 +207,13 @@ async fn graphql(
             return retry(failure(StatusCode::SERVICE_UNAVAILABLE, "unavailable"), 5);
         }
     };
-    let response = Json(engine.schema.execute(request.data(access)).await).into_response();
-    let mut response = response;
+    let deferred = crate::DeferredAnalyticsRefresh::default();
+    let mut result = engine
+        .schema
+        .execute(request.data(access).data(deferred.clone()))
+        .await;
+    deferred.finish(engine.storage(), &mut result).await;
+    let mut response = Json(result).into_response();
     response.headers_mut().insert(
         header::CACHE_CONTROL,
         header::HeaderValue::from_static("no-store"),

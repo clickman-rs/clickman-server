@@ -5,6 +5,12 @@ type AccessKey {
 	revokedAt: DateTime
 }
 
+type AnalyticsRefresh {
+	id: UUID!
+	status: RefreshStatus!
+	error: String
+}
+
 """
 The event catalog a source declared last (docs/PROTOCOL.md).
 """
@@ -46,6 +52,15 @@ A scalar that can represent any JSON value.
 scalar JSON
 
 type Mutation {
+	saveEmailCredential(projectId: UUID!, adapter: String!, token: String!): Boolean!
+	saveEmailStream(projectId: UUID!, definition: JSON!): Boolean!
+	setEmailContact(projectId: UUID!, recipient: String!, address: String!, marketing: Boolean!): Boolean!
+	saveCampaign(projectId: UUID!, definition: JSON!): UUID!
+	setCampaignState(projectId: UUID!, id: UUID!, state: String!): Boolean!
+	saveMessageTemplate(projectId: UUID!, key: String!, definition: JSON!, variables: JSON): Boolean!
+	previewMessageTemplate(projectId: UUID!, definition: JSON!, variables: JSON!): JSON!
+	sendTestMessageTemplate(projectId: UUID!, definition: JSON!, email: String!, variables: JSON!): Boolean!
+	retryCampaignJob(projectId: UUID!, id: UUID!): Boolean!
 	saveSegment(projectId: UUID!, definition: JSON!, enabled: Boolean! = true, fireExisting: Boolean! = false): Segment!
 	deleteSegment(projectId: UUID!, id: UUID!): Boolean!
 	saveWebhook(projectId: UUID!, input: WebhookInput!): Webhook!
@@ -68,6 +83,8 @@ type Mutation {
 	"""
 	saveCatalog(projectId: UUID!, source: String!, catalog: JSON!): Catalog!
 	eraseActor(projectId: UUID!, externalId: String!): Boolean!
+	retrySegmentBatch(projectId: UUID!, id: UUID!): Boolean!
+	requestAnalyticsRefresh(projectId: UUID!): AnalyticsRefresh!
 	refreshAnalytics(projectId: UUID!): Boolean!
 	saveMixpanelDestination(projectId: UUID!, name: String!, config: JSON!): Destination!
 	deleteDestination(projectId: UUID!, id: UUID!): Boolean!
@@ -101,6 +118,14 @@ type Project {
 	name: String!
 	settings: JSON!
 	createdAt: DateTime!
+	"""
+	Business events confirmed by the embedding application's authenticated backend.
+	"""
+	confirmedEvents: JSON!
+	emailSettings: JSON!
+	emailProviderStreams(adapter: String!): JSON!
+	campaignWorkspace: JSON!
+	campaignHistory(campaignId: UUID!, kind: String!, offset: Int! = 0): [JSON!]!
 	segments: [Segment!]!
 	webhooks: [Webhook!]!
 	webhookLogs(limit: Int! = 50): [WebhookLog!]!
@@ -155,11 +180,20 @@ type Query {
 	viewer: Viewer!
 	projects: ProjectConnection!
 	project(id: UUID!): Project!
+	segmentWorkerStatus(projectId: UUID!): SegmentWorkerStatus!
+	analyticsRefresh(projectId: UUID!, id: UUID!): AnalyticsRefresh
 	"""
 	The events the SDKs record themselves (`protocol/standard-events.json`),
 	in catalog format. Application catalogs cannot redeclare them.
 	"""
 	standardCatalog: JSON!
+}
+
+enum RefreshStatus {
+	PENDING
+	RUNNING
+	COMPLETED
+	FAILED
 }
 
 type Report {
@@ -179,6 +213,21 @@ type Segment {
 	revision: Int!
 	members: Int!
 	evaluatedAt: DateTime
+}
+
+type SegmentBatchFailure {
+	id: UUID!
+	lane: String!
+	attempts: Int!
+	error: String!
+	nextAt: DateTime
+}
+
+type SegmentWorkerStatus {
+	pending: Int!
+	oldest: DateTime
+	building: Int!
+	failures: [SegmentBatchFailure!]!
 }
 
 """

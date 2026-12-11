@@ -17,6 +17,8 @@ pub struct Segment {
 pub enum Rule {
     Event {
         filter: Step,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        confirmed: bool,
         range: String,
     },
     Funnel {
@@ -58,7 +60,14 @@ impl Segment {
                 .map_err(|e| e.to_string())
         };
         match &self.rule {
-            Rule::Event { filter, range } => {
+            Rule::Event {
+                filter,
+                confirmed,
+                range,
+            } => {
+                if *confirmed && (filter.events().len() != 1 || !filter.filters.is_empty()) {
+                    return Err("Choose one confirmed event without property filters.".into());
+                }
                 validate(json!([filter, filter]))?;
                 duration(range).map_err(|e| e.to_string())?;
             }
@@ -103,6 +112,15 @@ impl Segment {
                 .from(now),
         }
     }
+    pub fn uses_confirmed_events(&self) -> bool {
+        matches!(
+            self.rule,
+            Rule::Event {
+                confirmed: true,
+                ..
+            }
+        )
+    }
     pub fn event_names(&self, funnels: &[Funnel]) -> Vec<String> {
         match &self.rule {
             Rule::Event { filter, .. } => filter.events().into_iter().map(str::to_owned).collect(),
@@ -119,6 +137,147 @@ impl Segment {
                 .event_names(),
         }
     }
+    pub fn delay_millis(&self) -> i64 {
+        match &self.rule {
+            Rule::Event { .. } => Duration::zero(),
+            Rule::InactiveAfter { after, .. } => duration(after).expect("validated delay"),
+            Rule::Funnel { wait: delay, .. } => wait(delay).expect("validated delay"),
+        }
+        .num_milliseconds()
+    }
+
+    /// Changes for a single canonical actor, including inclusive range expiration.
+    /// The last value is the earliest time at which the answer may change without input.
+    pub fn timeline(
+        &self,
+        history: &[Occurrence],
+        funnels: &[Funnel],
+        begin: i64,
+        end: i64,
+    ) -> (Vec<(i64, Option<i64>)>, Option<i64>) {
+        let timestamp = |ms| DateTime::from_timestamp_millis(ms).expect("stored event timestamp");
+        let window = end - self.from(funnels, timestamp(end)).timestamp_millis();
+        if let Rule::Event { filter, .. } = &self.rule {
+            let mut times: Vec<_> = history
+                .iter()
+                .filter(|o| filter.matches(o))
+                .map(|o| o.at)
+                .collect();
+            times.sort_unstable();
+            let mut spans: Vec<(i64, i64)> = Vec::new();
+            for at in times {
+                let expires = at + window + 1;
+                if let Some(last) = spans.last_mut()
+                    && at <= last.1
+                {
+                    last.1 = expires;
+                } else {
+                    spans.push((at, expires));
+                }
+            }
+            let mut points = vec![(begin, None)];
+            let mut next = None;
+            for (first, expires) in spans {
+                if expires <= begin {
+                    continue;
+                }
+                if first > end {
+                    next = Some(next.map_or(first, |v: i64| v.min(first)));
+                    break;
+                }
+                if first <= begin {
+                    points[0].1 = Some(first);
+                } else {
+                    points.push((first, Some(first)));
+                }
+                if expires <= end {
+                    points.push((expires, None));
+                } else {
+                    next = Some(expires);
+                }
+            }
+            return (points, next);
+        }
+        let delay = match &self.rule {
+            Rule::InactiveAfter { after, .. } => duration(after).expect("validated delay"),
+            Rule::Funnel { wait: delay, .. } => wait(delay).expect("validated delay"),
+            Rule::Event { .. } => unreachable!(),
+        }
+        .num_milliseconds();
+        let mut boundaries = std::collections::BTreeSet::from([begin]);
+        let mut next = None;
+        for row in history {
+            for at in [row.at, row.at + delay, row.at + window + 1] {
+                if at > begin && at <= end {
+                    boundaries.insert(at);
+                }
+                if at > end {
+                    next = Some(next.map_or(at, |v: i64| v.min(at)));
+                }
+            }
+        }
+        let mut changes = Vec::new();
+        let mut record = |at, qualified: Option<i64>| {
+            if changes
+                .last()
+                .is_none_or(|(_, q): &(_, Option<i64>)| q.is_some() != qualified.is_some())
+            {
+                changes.push((at, qualified));
+            }
+        };
+        match &self.rule {
+            Rule::InactiveAfter { entry, absent, .. } => {
+                let matching = |step: &Step| {
+                    let mut times: Vec<_> = history
+                        .iter()
+                        .filter(|o| step.matches(o))
+                        .map(|o| o.at)
+                        .collect();
+                    times.sort_unstable();
+                    times
+                };
+                let entries = matching(entry);
+                let exits = matching(absent);
+                for at in boundaries {
+                    let start = entries
+                        .get(entries.partition_point(|t| *t < at - window))
+                        .copied();
+                    let qualified = start
+                        .filter(|t| {
+                            *t + delay <= at
+                                && exits
+                                    .get(exits.partition_point(|v| v < t))
+                                    .is_none_or(|v| *v > at)
+                        })
+                        .map(|t| t + delay);
+                    record(at, qualified);
+                }
+            }
+            Rule::Funnel {
+                funnel_key,
+                at_step,
+                exclude_later,
+                ..
+            } => {
+                let funnel = funnels
+                    .iter()
+                    .find(|f| f.key == *funnel_key)
+                    .expect("validated funnel");
+                let path = funnel.segment_path(history.to_vec());
+                for at in boundaries {
+                    let steps = path(at - window, at);
+                    let qualified = steps
+                        .get(at_step - 1)
+                        .map(|t| t + delay)
+                        .filter(|t| *t <= at && (!*exclude_later || steps.len() == *at_step));
+                    record(at, qualified);
+                }
+            }
+            Rule::Event { .. } => unreachable!(),
+        }
+        (changes, next)
+    }
+
     /// Actor -> time at which the condition became true. Timers are evaluated
     /// on every worker tick, even when no new event arrives.
     pub fn members(

@@ -25,20 +25,30 @@
     variables: () => ({ id: projectId }),
   });
   const data = $derived(query.data?.project.id === projectId ? query.data : undefined);
-  const groups = $derived(data ? eventGroups(data.standardCatalog, data.project.catalogs) : []);
+  const groups = $derived(
+    data
+      ? eventGroups(
+          data.standardCatalog,
+          data.project.catalogs,
+          data.project.confirmedEvents as Record<string, string>,
+        )
+      : [],
+  );
   // The source filter's value for a catalog; an empty value shows every catalog.
   const key = (group: EventGroup) =>
-    group.source === null ? 'standard' : `source:${group.source}`;
+    group.confirmed ? 'confirmed' : group.source === null ? 'standard' : `source:${group.source}`;
   let filter = $state('');
   const selected = $derived(groups.some((group) => key(group) === filter) ? filter : '');
   const shown = $derived(selected ? groups.filter((group) => key(group) === selected) : groups);
   const seen = $derived(new Map(observed?.map((total) => [total.event, total.events] as const)));
   // Without any source catalog every observed event is undeclared; the empty state says so.
-  const undeclared = $derived(
-    observed && data?.project.catalogs.length ? undeclaredEvents(observed, groups) : [],
-  );
+  const undeclared = $derived(observed && data ? undeclaredEvents(observed, groups) : []);
   const scope = $derived(
-    selected === 'standard' ? 'ClickMan standard events' : selected.slice('source:'.length),
+    selected === 'confirmed'
+      ? 'Confirmed events'
+      : selected === 'standard'
+        ? 'ClickMan standard events'
+        : selected.slice('source:'.length),
   );
   let copied = $state(false);
   let notice = $state('');
@@ -84,6 +94,9 @@
     >
       <option value="">All sources</option>
       <option value="standard">ClickMan standard events</option>
+      {#if groups.some((group) => group.confirmed)}<option value="confirmed"
+          >Confirmed events</option
+        >{/if}
       {#each data?.project.catalogs ?? [] as catalog (catalog.source)}<option
           value="source:{catalog.source}">{catalog.source}</option
         >{/each}
@@ -98,7 +111,7 @@
   </div>{/if}
 {#if data}
   <div class="cm:grid cm:gap-4">
-    {#if !data.project.catalogs.length && selected !== 'standard'}<p class="cm-surface cm-empty">
+    {#if !data.project.catalogs.length && !selected}<p class="cm-surface cm-empty">
         No source catalogs yet. A project admin saves the catalog of each source with the
         <code>saveCatalog</code> GraphQL mutation.
       </p>{/if}
@@ -130,9 +143,11 @@
       <Panel
         {title}
         label={title}
-        note={group.savedAt
-          ? `Source catalog · saved ${new Date(group.savedAt).toLocaleString()}`
-          : "Recorded by ClickMan's SDKs themselves. A source catalog cannot redeclare them."}
+        note={group.confirmed
+          ? 'Reported by the application server. Available as campaign triggers for actions that require confirmation.'
+          : group.savedAt
+            ? `Source catalog · saved ${new Date(group.savedAt).toLocaleString()}`
+            : "Recorded by ClickMan's SDKs themselves. A source catalog cannot redeclare them."}
       >
         {#each group.events as event (event.name)}
           <section
@@ -146,7 +161,7 @@
                     class="cm:rounded-md cm:bg-brand-light cm:px-1.5 cm:text-xs cm:font-medium cm:text-brand"
                     >ClickMan</span
                   >{/if}
-                {#if observed}<span class="cm:text-xs cm:text-muted"
+                {#if observed && !group.confirmed}<span class="cm:text-xs cm:text-muted"
                     >{seen.has(event.name)
                       ? `${number(seen.get(event.name) ?? 0)} in the last 30 days`
                       : 'Not seen in the last 30 days'}</span

@@ -39,12 +39,15 @@ export DATABASE_URL=postgres://localhost/clickman
 cargo run --locked -p clickman-worker
 ```
 
-The worker starts processing immediately and repeats every minute. It rotates
-events into compressed storage, applies retention, refreshes reports, and sends
-pending destination pages. It does not need the admin token. Defaults include a
-two-minute processing delay and a seven-day raw-event deduplication window.
-Segments are evaluated on every tick, including timed conditions with no new
-events; signed webhook delivery and retry state survive a worker restart.
+The Apalis worker consumes accepted events and due segment timers from PostgreSQL.
+It evaluates the affected rules for each canonical user before analytics rotation.
+A separate consumer handles interactive campaign actions and in-app releases.
+The maintenance schedule rotates analytics, refreshes reports and delivers destination
+pages. The defaults are two minutes before rotation and seven days for raw inbox
+deduplication. Both segment checkpoints and delivery receipts survive a restart.
+Existing projects start the new segment engine in shadow mode. The cutover commands
+and comparison criteria are in [Storage and jobs](docs/STORAGE.md#segment-worker).
+
 
 [.env.example](.env.example) lists process configuration. Set those variables in
 the process environment; the file is a reference template. `clickman-api migrate`

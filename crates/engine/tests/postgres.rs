@@ -114,6 +114,81 @@ async fn remove(storage: &Storage, ids: &[Uuid]) {
 }
 
 #[tokio::test]
+#[ignore = "requires owned PostgreSQL"]
+async fn source_backpressure_only_rejects_new_segment_work_and_preserves_retry_ids() {
+    let storage = storage().await;
+    let project = project(&storage, "Busy source").await;
+    let write_key = storage.issue_write_key(project, "ios").await.unwrap();
+    let other_key = storage.issue_write_key(project, "android").await.unwrap();
+    let engine = engine(storage.clone());
+    let rule = json!({"key":"exports","name":"Exports","rule":{"kind":"event",
+        "filter":{"event":"export_completed","where":{"format":"mp4"}},"range":"1h"}});
+    storage
+        .save_segment(project, rule, true, false)
+        .await
+        .unwrap();
+
+    let now = Utc::now();
+    let queued: Vec<_> = (0..2048)
+        .map(|_| event(Uuid::new_v4(), "old", "export_completed", now))
+        .collect();
+    storage
+        .insert_server(project, "ios", &queued, now)
+        .await
+        .unwrap();
+    storage.connection().execute_raw(sql(
+        "UPDATE clickman_segment_facts SET accepted_at=clock_timestamp()-interval '1 minute' WHERE project_id=$1",
+        vec![project.into()],
+    )).await.unwrap();
+
+    let blocked = batch(Uuid::new_v4(), "retry");
+    let (status, _) = call(
+        engine.router(),
+        "/v1/batch",
+        &write_key.token,
+        blocked.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    let (_, response) = call(
+        engine.router(),
+        "/v1/batch",
+        &other_key.token,
+        batch(Uuid::new_v4(), "neighbour"),
+    )
+    .await;
+    assert_eq!(response["accepted"], 1);
+
+    let mut unrelated = batch(Uuid::new_v4(), "csv");
+    unrelated["batch"][0]["properties"]["format"] = json!("csv");
+    let duplicate = batch(queued[0].message_id, "old");
+    unrelated["batch"]
+        .as_array_mut()
+        .unwrap()
+        .push(duplicate["batch"][0].clone());
+    let (status, response) = call(engine.router(), "/v1/batch", &write_key.token, unrelated).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(response["accepted"], 1);
+    assert_eq!(response["duplicates"], 1);
+
+    storage
+        .evaluate_segments(project, Utc::now())
+        .await
+        .unwrap();
+    let (_, first) = call(
+        engine.router(),
+        "/v1/batch",
+        &write_key.token,
+        blocked.clone(),
+    )
+    .await;
+    let (_, replay) = call(engine.router(), "/v1/batch", &write_key.token, blocked).await;
+    assert_eq!(first["accepted"], 1);
+    assert_eq!(replay["duplicates"], 1);
+    remove(&storage, &[project]).await;
+}
+
+#[tokio::test]
 #[ignore = "requires TEST_DATABASE_URL; run scripts/test-postgres"]
 async fn sparse_properties_split_chunks_and_continue_after_restart() {
     let storage = storage().await;

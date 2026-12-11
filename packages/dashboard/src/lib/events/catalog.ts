@@ -19,6 +19,7 @@ export interface CatalogEvent {
 export interface EventGroup {
   /** `null` for the standard events. */
   source: string | null;
+  confirmed?: boolean;
   savedAt: string | null;
   events: CatalogEvent[];
 }
@@ -69,9 +70,24 @@ export function catalogEvents(catalog: unknown): CatalogEvent[] {
 export function eventGroups(
   standard: unknown,
   catalogs: readonly { source: string; catalog: unknown; savedAt: string }[],
+  confirmed: Record<string, string> = {},
 ): EventGroup[] {
   return [
     { source: null, savedAt: null, events: catalogEvents(standard) },
+    ...(Object.keys(confirmed).length
+      ? [
+          {
+            source: 'Confirmed events',
+            savedAt: null,
+            confirmed: true,
+            events: Object.entries(confirmed).map(([name, description]) => ({
+              name,
+              description,
+              properties: [],
+            })),
+          },
+        ]
+      : []),
     ...catalogs.map(({ source, catalog, savedAt }) => ({
       source,
       savedAt,
@@ -94,6 +110,10 @@ export function undeclaredEvents<T extends { event: string }>(
   observed: readonly T[],
   groups: readonly EventGroup[],
 ): T[] {
-  const declared = new Set(groups.flatMap((group) => group.events.map((event) => event.name)));
+  const declared = new Set(
+    groups
+      .filter((group) => !group.confirmed)
+      .flatMap((group) => group.events.map((event) => event.name)),
+  );
   return observed.filter((total) => !declared.has(total.event));
 }

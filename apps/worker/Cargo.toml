@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+clickman-destinations.workspace = true
 clickman-engine.workspace = true
 clickman-jobs.workspace = true
 clickman-storage.workspace = true

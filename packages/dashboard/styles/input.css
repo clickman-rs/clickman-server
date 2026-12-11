@@ -260,3 +260,360 @@
   border-bottom-color: var(--cm-color-brand);
   color: var(--cm-color-ink);
 }
+
+.clickman .cm-document,
+.clickman .cm-fields,
+.clickman .cm-form-group {
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+  min-width: 0;
+}
+.clickman .cm-titlebar,
+.clickman .cm-buttons,
+.clickman .cm-dialog-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.clickman .cm-titlebar,
+.clickman .cm-dialog-head {
+  justify-content: space-between;
+  gap: 0.75rem 1.25rem;
+}
+.clickman .cm-titlebar {
+  margin: 0 0 1rem;
+}
+.clickman .cm-document > .cm-titlebar {
+  margin: 0;
+}
+.clickman .cm-titlebar h1 {
+  font-size: 1.5rem;
+  line-height: 1.25;
+}
+.clickman .cm-back {
+  margin: 0 0 0.6rem -0.5rem;
+}
+.clickman .cm-view-switch {
+  display: inline-flex;
+  align-items: center;
+  background: var(--cm-color-canvas);
+  border-radius: 0.6rem;
+  padding: 0.2rem;
+  gap: 0.15rem;
+  margin-bottom: 1rem;
+}
+.clickman .cm-index {
+  overflow: hidden;
+}
+.clickman .cm-index .cm-flush {
+  border-top: 0;
+}
+.clickman .cm-index :where(th, td) {
+  padding-block: 0.85rem;
+}
+.clickman .cm-index tr:hover td {
+  background: var(--cm-color-canvas);
+}
+.clickman .cm-resource-link {
+  font-weight: 600;
+  text-align: left;
+  color: var(--cm-color-ink);
+}
+.clickman .cm-resource-link:hover {
+  text-decoration: underline;
+  color: var(--cm-color-brand);
+}
+.clickman .cm-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.125rem 0.55rem;
+  border-radius: 1rem;
+  background: var(--cm-color-canvas);
+  color: var(--cm-color-muted);
+  font-size: 0.75rem;
+  text-transform: capitalize;
+}
+.clickman .cm-state::before {
+  content: '';
+  display: inline-block;
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+.clickman .cm-state.live {
+  color: var(--cm-color-brand);
+  background: var(--cm-color-brand-light);
+}
+.clickman .cm-workflow,
+.clickman .cm-editor-columns {
+  display: grid;
+  grid-template-columns: minmax(16rem, 0.9fr) minmax(20rem, 1.1fr);
+  align-items: start;
+  gap: 1.1rem;
+}
+.clickman .cm-flow-map {
+  background: var(--cm-color-canvas);
+}
+.clickman .cm-flow-map .cm-panel-head,
+.clickman .cm-inspector .cm-panel-head {
+  align-items: center;
+  border-bottom: 1px solid var(--cm-color-line);
+  background: white;
+  border-radius: 0.75rem 0.75rem 0 0;
+}
+.clickman .cm-track {
+  display: grid;
+  gap: 0.8rem;
+  position: relative;
+  padding: 1.2rem;
+}
+.clickman .cm-track::before {
+  content: '';
+  position: absolute;
+  top: 2rem;
+  bottom: 3.4rem;
+  left: 3.1rem;
+  border-left: 2px solid var(--cm-color-line);
+}
+.clickman .cm-flow-card {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  align-items: start;
+  gap: 0.75rem;
+  text-align: left;
+  position: relative;
+  background: white;
+  border: 1px solid var(--cm-color-line);
+  border-radius: 0.625rem;
+  padding: 0.85rem;
+  box-shadow: 0 1px 2px rgb(16 24 40 / 0.04);
+}
+.clickman .cm-flow-card:hover,
+.clickman .cm-picker-toggle:hover {
+  border-color: var(--cm-color-muted);
+}
+.clickman .cm-flow-card.chosen {
+  border-color: var(--cm-color-brand);
+  box-shadow: inset 3px 0 var(--cm-color-brand);
+}
+.clickman .cm-flow-card strong,
+.clickman .cm-flow-card .cm-note {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.clickman .cm-flow-card small {
+  display: block;
+  font-size: 0.68rem;
+  color: var(--cm-color-muted);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.clickman .cm-node {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  font-size: 0.85rem;
+  font-weight: 650;
+  border-radius: 0.5rem;
+  background: var(--cm-color-canvas);
+  color: var(--cm-color-muted);
+  border: 1px solid var(--cm-color-line);
+}
+.clickman .cm-flow-card.chosen .cm-node,
+.clickman .cm-entry-icon {
+  background: var(--cm-color-brand-light);
+  color: var(--cm-color-brand);
+  border-color: transparent;
+}
+.clickman .cm-entry-icon {
+  font-size: 1.2rem;
+}
+.clickman .cm-add-step {
+  position: relative;
+  width: 100%;
+  border: 1px dashed var(--cm-color-muted);
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  color: var(--cm-color-brand);
+  background: var(--cm-color-canvas);
+  font-weight: 600;
+}
+.clickman .cm-add-step:hover {
+  background: white;
+}
+.clickman .cm-inspector .cm-panel-body {
+  padding-top: 1rem;
+}
+.clickman .cm-form-group {
+  gap: 0.75rem;
+}
+.clickman .cm-form-group + .cm-form-group,
+.clickman .cm-disclosure {
+  border-top: 1px solid var(--cm-color-line);
+  padding-top: 0.85rem;
+}
+.clickman .cm-fields h3 {
+  font-weight: 650;
+}
+.clickman .cm-disclosure > summary {
+  cursor: pointer;
+  font-weight: 550;
+  color: var(--cm-color-muted);
+}
+.clickman .cm-disclosure[open] > summary {
+  margin-bottom: 0.75rem;
+  color: var(--cm-color-ink);
+}
+.clickman .cm-field-pair,
+.clickman .cm-delay {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+.clickman .cm-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.clickman .cm-picker {
+  position: relative;
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.clickman .cm-picker-toggle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  min-height: 2.25rem;
+  border: 1px solid var(--cm-color-line);
+  background: white;
+  border-radius: 0.5rem;
+  padding: 0.35rem 0.75rem;
+  font-weight: 400;
+}
+.clickman .cm-picker-toggle:hover {
+  border-color: var(--cm-color-muted);
+}
+.clickman .cm-picker-pop {
+  position: relative;
+  z-index: 1;
+  padding: 0.5rem;
+  border: 1px solid var(--cm-color-line);
+  border-radius: 0.5rem;
+  box-shadow: 0 4px 12px rgb(16 24 40 / 0.08);
+  background: white;
+}
+.clickman .cm-picker-results {
+  margin-top: 0.35rem;
+  max-height: 13rem;
+  overflow-y: auto;
+}
+.clickman .cm-pick-option {
+  display: grid;
+  width: 100%;
+  text-align: left;
+  padding: 0.4rem 0.5rem;
+  border-radius: 0.3rem;
+  gap: 0.1rem;
+}
+.clickman .cm-pick-option small {
+  font-size: 0.72rem;
+  color: var(--cm-color-muted);
+}
+.clickman .cm-pick-option:hover,
+.clickman .cm-pick-option.chosen {
+  background: var(--cm-color-brand-light);
+}
+.clickman .cm-message {
+  border: 1px solid var(--cm-color-line);
+  border-radius: 0.6rem;
+  background: var(--cm-color-canvas);
+  padding: 1rem;
+  display: grid;
+  gap: 0.65rem;
+}
+.clickman .cm-message-text,
+.clickman pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.clickman .cm-editor-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(58rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  border: 1px solid var(--cm-color-line);
+  border-radius: 0.875rem;
+  background: white;
+  color: var(--cm-color-ink);
+  overflow: auto;
+  box-shadow: 0 20px 90px rgb(16 24 40 / 0.24);
+}
+.clickman .cm-editor-dialog::backdrop {
+  background: rgb(16 24 40 / 0.46);
+}
+.clickman .cm-dialog-head {
+  padding: 0.6rem 1.1rem;
+  border-bottom: 1px solid var(--cm-color-line);
+}
+.clickman .cm-dialog-body {
+  padding: 1.15rem;
+}
+.clickman [hidden] {
+  display: none !important;
+}
+@media (max-width: 760px) {
+  .clickman .cm-workflow,
+  .clickman .cm-editor-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .clickman .cm-track {
+    padding: 0.8rem;
+  }
+  .clickman .cm-track::before {
+    left: 2.7rem;
+  }
+  .clickman .cm-flow-card {
+    padding: 0.65rem 0.8rem;
+  }
+  .clickman .cm-editor-dialog {
+    width: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    border-radius: 0;
+  }
+  .clickman .cm-dialog-body {
+    padding: 0.8rem;
+  }
+}
+
+.clickman .cm-mail-frame {
+  display: block;
+  width: 100%;
+  min-height: 15rem;
+  border: 1px solid var(--cm-color-line);
+  background: white;
+  border-radius: 0.4rem;
+}
+
+@media (max-width: 760px) {
+  .clickman .cm-tabs {
+    flex-wrap: wrap;
+    column-gap: 0.6rem;
+    row-gap: 0.125rem;
+  }
+}

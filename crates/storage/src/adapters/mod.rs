@@ -9,6 +9,33 @@ use uuid::Uuid;
 
 pub use clickhouse::{ClickHouseAdapter, ClickHouseConfig};
 
+/// Expire raw payloads after rotation and completion of pending destinations.
+/// Campaign actions can keep the event identity and time for deduplication.
+async fn prune_inbox(
+    tx: &sea_orm::DatabaseTransaction,
+    project: Uuid,
+    cutoff: DateTime<Utc>,
+) -> Result<u64> {
+    use sea_orm::ConnectionTrait;
+    let result = tx.execute_raw(crate::sql(
+        "WITH expired AS MATERIALIZED (
+            SELECT e.message_id,e.campaign_seq FROM clickman_events e
+            WHERE e.project_id=$1 AND e.origin='event' AND e.rotated_at IS NOT NULL
+              AND e.properties IS NOT NULL AND e.received_at<$2 AND NOT EXISTS (
+                SELECT FROM clickman_deliveries d WHERE d.project_id=$1 AND d.message_id=e.message_id AND d.completed_at IS NULL)
+         ), compacted AS (
+            UPDATE clickman_events e SET properties=NULL,context='{}' FROM expired x
+            WHERE x.campaign_seq IS NOT NULL AND e.project_id=$1 AND e.origin='event' AND e.message_id=x.message_id
+         ), completed AS (
+            DELETE FROM clickman_deliveries d USING expired x
+            WHERE x.campaign_seq IS NOT NULL AND d.project_id=$1 AND d.message_id=x.message_id
+         ) DELETE FROM clickman_events e USING expired x
+           WHERE x.campaign_seq IS NULL AND e.project_id=$1 AND e.origin='event' AND e.message_id=x.message_id",
+        vec![project.into(), cutoff.into()],
+    )).await?;
+    Ok(result.rows_affected())
+}
+
 /// Explicit operator configuration for the standalone binaries. Embedded hosts
 /// can supply their own adapter directly instead of reading process environment.
 pub fn from_environment() -> Result<std::sync::Arc<dyn AnalyticsAdapter>> {
@@ -52,6 +79,19 @@ fn setting(key: &str, fallback: Option<&str>) -> Result<String> {
 #[async_trait]
 pub trait AnalyticsAdapter: Send + Sync {
     fn name(&self) -> &'static str;
+    /// Import one bounded page of pre-subscription history into the actor index.
+    async fn seed_segment_archive(
+        &self,
+        _tx: &sea_orm::DatabaseTransaction,
+        _project: Uuid,
+        _event: &str,
+        _cursor: Option<Uuid>,
+        _from: DateTime<Utc>,
+    ) -> Result<(Option<Uuid>, bool)> {
+        Err(crate::Error::Invalid(
+            "adapter does not implement segment history import".into(),
+        ))
+    }
     async fn observations(
         &self,
         _metadata: &MetadataStore,

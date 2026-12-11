@@ -26,6 +26,19 @@ impl AnalyticsAdapter for PostgresAdapter {
     fn name(&self) -> &'static str {
         "postgres"
     }
+    async fn seed_segment_archive(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        project: Uuid,
+        event: &str,
+        _: Option<Uuid>,
+        from: DateTime<Utc>,
+    ) -> Result<(Option<Uuid>, bool)> {
+        Ok((
+            None,
+            crate::segment_worker::archive::postgres_archive(tx, project, event, from).await?,
+        ))
+    }
     async fn observations(
         &self,
         metadata: &MetadataStore,
@@ -118,7 +131,9 @@ impl AnalyticsAdapter for PostgresAdapter {
         project: Uuid,
         now: DateTime<Utc>,
     ) -> Result<u64> {
-        Self::context(metadata).prune(project, now).await
+        let count = Self::context(metadata).prune(project, now).await?;
+        metadata.prune_segment_index(project, now).await?;
+        Ok(count)
     }
     async fn erase(
         &self,

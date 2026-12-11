@@ -1,0 +1,44 @@
+query CampaignWorkspace($id: UUID!) {
+  project(id: $id) {
+    id
+    segments {
+      id
+      name
+    }
+    campaignWorkspace
+  }
+}
+query CampaignHistory($id: UUID!, $campaign: UUID!, $kind: String!, $offset: Int!) {
+  project(id: $id) {
+    id
+    campaignHistory(campaignId: $campaign, kind: $kind, offset: $offset)
+  }
+}
+mutation SaveCampaign($id: UUID!, $definition: JSON!) {
+  saveCampaign(projectId: $id, definition: $definition)
+}
+mutation CampaignState($id: UUID!, $campaign: UUID!, $state: String!) {
+  setCampaignState(projectId: $id, id: $campaign, state: $state)
+}
+mutation SaveMessageTemplate($id: UUID!, $key: String!, $definition: JSON!, $variables: JSON) {
+  saveMessageTemplate(projectId: $id, key: $key, definition: $definition, variables: $variables)
+}
+mutation SendTestMessageTemplate(
+  $id: UUID!
+  $definition: JSON!
+  $email: String!
+  $variables: JSON!
+) {
+  sendTestMessageTemplate(
+    projectId: $id
+    definition: $definition
+    email: $email
+    variables: $variables
+  )
+}
+mutation PreviewMessageTemplate($id: UUID!, $definition: JSON!, $variables: JSON!) {
+  previewMessageTemplate(projectId: $id, definition: $definition, variables: $variables)
+}
+mutation RetryCampaignJob($id: UUID!, $job: UUID!) {
+  retryCampaignJob(projectId: $id, id: $job)
+}

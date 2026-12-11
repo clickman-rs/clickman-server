@@ -20,7 +20,7 @@ if not database:
 def run(args, cwd):
     subprocess.run(args, cwd=cwd, check=True)
 
-run(["cargo", "build", "--locked", "-p", "clickman-api"], root)
+run(["cargo", "build", "--locked", "-p", "clickman-api", "-p", "clickman-worker"], root)
 run(["cargo", "build", "--locked", "-p", "clickman-e2e-worker"], sdk_root / "clickman-rust")
 run(["swift", "build", "--product", "ClickManE2EWorker"], sdk_root / "clickman-swift")
 run(["./gradlew", "--console=plain", ":e2e-worker:installDist"], sdk_root / "clickman-kotlin")
@@ -77,6 +77,7 @@ class Client:
 with tempfile.TemporaryDirectory(prefix="clickman-clients-") as scratch:
     server_log = open(Path(scratch) / "server.log", "w+")
     server = subprocess.Popen([str(root / "target/debug/clickman-api")], cwd=root, env=env, stdout=server_log, stderr=subprocess.STDOUT)
+    worker = subprocess.Popen([str(root / "target/debug/clickman-worker")], cwd=root, env=env, stdout=server_log, stderr=subprocess.STDOUT)
     clients = []
     try:
         deadline = time.monotonic() + 30
@@ -119,7 +120,7 @@ with tempfile.TemporaryDirectory(prefix="clickman-clients-") as scratch:
             assert online.call("flush")["pending"] == 0
             online.stop(); clients.remove(online)
             print(f"{language}: live delivery, traits, offline persistence and restart passed")
-        gql("mutation($id:UUID!){refreshAnalytics(projectId:$id)}", {"id": project})
+        assert gql("mutation($id:UUID!){refreshAnalytics(projectId:$id)}", {"id": project})["refreshAnalytics"]
         reports = gql("query($id:UUID!){project(id:$id){reports{key result}}}", {"id": project})["project"]["reports"]
         totals = {e["event"]: e for r in reports if r["key"] == "events" for e in r["result"]["events"]}
         assert totals["export_completed"]["events"] == 3 and totals["export_completed"]["actors"] == 3, totals
@@ -128,7 +129,10 @@ with tempfile.TemporaryDirectory(prefix="clickman-clients-") as scratch:
     finally:
         for client in clients:
             if client.process.poll() is None: client.kill()
-        server.terminate()
-        try: server.wait(timeout=10)
-        except subprocess.TimeoutExpired: server.kill(); server.wait()
+        for process in [worker, server]:
+            process.terminate()
+            try: process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
         server_log.close()

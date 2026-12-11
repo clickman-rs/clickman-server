@@ -7,6 +7,10 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+async-stream = "0.3"
+sea-orm.workspace = true
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio"] }
+clickman-campaigns.workspace = true
 clickman-protocol.workspace = true
 clickman-storage.workspace = true
 clickman-jobs.workspace = true

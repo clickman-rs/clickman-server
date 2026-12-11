@@ -1,9 +1,30 @@
 import { readFileSync } from 'node:fs';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 const root = process.env.CLICKMAN_TEST_ADMIN_TOKEN ?? 'clickman-ui-test-root-token-32-bytes-long';
 /** The project the workspace shows: the one its picker has selected. */
 const shownProject = (page: Page) =>
   page.getByLabel('Project', { exact: true }).locator('option:checked');
+
+let worker: ChildProcess | undefined;
+function startWorker() {
+  const binary = process.env.CLICKMAN_TEST_REFRESH_WORKER;
+  if (binary) worker = spawn(binary, [], { stdio: 'inherit' });
+}
+async function stopWorker() {
+  if (!worker || worker.exitCode !== null || worker.signalCode) return;
+  const stopped = once(worker, 'exit');
+  worker.kill('SIGTERM');
+  const timer = setTimeout(() => worker?.kill('SIGKILL'), 8000);
+  try {
+    await stopped;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+test.beforeAll(startWorker);
+test.afterAll(stopWorker);
 
 test('segments preserve paused state when edited and accept a scoped Zapier webhook', async ({
   page,
@@ -28,9 +49,9 @@ test('segments preserve paused state when edited and accept a scoped Zapier webh
   await expect(page.getByRole('row', { name: /Checkout interest renamed/ })).toContainText(
     'Paused',
   );
-  await page
-    .getByRole('combobox', { name: 'Segment', exact: true })
-    .selectOption({ label: 'Checkout interest renamed' });
+  await page.getByRole('button', { name: '+ New webhook' }).click();
+  await page.getByRole('button', { name: /^Segment Select/ }).click();
+  await page.getByRole('button', { name: 'Checkout interest renamed', exact: true }).click();
   await page.getByLabel('Webhook name').fill('Browser Zapier');
   await page.getByRole('combobox', { name: 'Receiver', exact: true }).selectOption('zapier');
   await page
@@ -69,6 +90,134 @@ async function project(request: APIRequestContext, name: string): Promise<string
   );
   return data.createProject.id;
 }
+
+test('the embedded host processes refresh with its own worker', async ({ page, request }) => {
+  test.skip(process.env.CLICKMAN_BASE_PATH !== '/analytics', 'Requires the embedded example');
+  const projectId = await project(request, 'Embedded refresh');
+  await page.goto(`projects/${projectId}/overview`);
+  await page.getByLabel('Access token').fill(root);
+  await page.getByRole('button', { name: 'Open dashboard' }).click();
+  const refresh = page.getByRole('button', { name: 'Refresh reports', exact: true });
+  await refresh.click();
+  await expect(page.getByRole('status')).toHaveText(/^Reports updated/, { timeout: 20_000 });
+  await expect(refresh).toBeEnabled();
+  const { project: refreshed } = await rootGraphql(
+    request,
+    'query($id:UUID!){project(id:$id){reports{key}}}',
+    { id: projectId },
+  );
+  expect(refreshed.reports.map((report: { key: string }) => report.key)).toContain('events');
+});
+
+test('queued refresh survives reopening and joins a second operator request', async ({
+  page,
+  request,
+}) => {
+  test.skip(!worker, 'Requires the isolated worker started by scripts/test-browser');
+  const projectId = await project(request, 'Refresh queue');
+  await page.goto(`projects/${projectId}/overview`);
+  await page.getByLabel('Access token').fill(root);
+  await page.getByRole('button', { name: 'Open dashboard' }).click();
+  const refresh = page.getByRole('button', { name: 'Refresh reports', exact: true });
+  await expect(refresh).toBeEnabled();
+  await stopWorker();
+  try {
+    const receipt = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        response.request().postDataJSON()?.operationName === 'RequestAnalyticsRefresh',
+    );
+    await refresh.click();
+    const { id, status } = (await (await receipt).json()).data.requestAnalyticsRefresh;
+    expect(status).toBe('PENDING');
+    const second = await rootGraphql(
+      request,
+      'mutation($projectId:UUID!){requestAnalyticsRefresh(projectId:$projectId){id status}}',
+      { projectId },
+    );
+    expect(second.requestAnalyticsRefresh).toEqual({ id, status });
+    await expect(page.getByRole('status')).toHaveText('Refresh queued');
+    await page.reload();
+    await expect(page.getByRole('status')).toHaveText('Refresh queued');
+    await expect(refresh).toBeDisabled();
+  } finally {
+    startWorker();
+  }
+  await expect(page.getByRole('status')).toHaveText(/^Reports updated/, { timeout: 20_000 });
+  await expect(refresh).toBeEnabled();
+  const legacy = await rootGraphql(
+    request,
+    'mutation($projectId:UUID!){ready:refreshAnalytics(projectId:$projectId)}',
+    { projectId },
+  );
+  expect(legacy.ready).toBe(true);
+  const result = await rootGraphql(
+    request,
+    'query($projectId:UUID!){project(id:$projectId){reports{key}}}',
+    { projectId },
+  );
+  expect(result.project.reports.map((report: { key: string }) => report.key)).toContain('events');
+});
+
+test('readers see stopped segment work and the operator can retry its batch', async ({
+  page,
+  request,
+}) => {
+  const db = process.env.CLICKMAN_CAMPAIGN_TEST_DATABASE_URL;
+  test.skip(!db || !worker, 'Requires the isolated standalone database');
+  if (!db || !new URL(db).pathname.startsWith('/ferment_hypr_api_test_'))
+    throw Error('Expected owned database');
+  const id = await project(request, 'Segment worker status');
+  const batch = crypto.randomUUID();
+  await stopWorker();
+  try {
+    execFileSync('psql', [
+      db,
+      '-v',
+      'ON_ERROR_STOP=1',
+      '-qc',
+      `INSERT INTO clickman_worker_jobs(project_id,kind,lane,id,lease,lease_until,attempts,next_at,error)
+       VALUES('${id}','lane','build','${batch}',gen_random_uuid(),now(),5,NULL,'Segment rebuild stopped.')`,
+    ]);
+    const issued = await rootGraphql(
+      request,
+      'mutation($id:UUID!){issueAccessKey(projectId:$id,name:"Observer",role:READER){token}}',
+      { id },
+    );
+    const headers = { authorization: `Bearer ${issued.issueAccessKey.token}` };
+    const status = await request.post('graphql', {
+      headers,
+      data: {
+        query: 'query($id:UUID!){segmentWorkerStatus(projectId:$id){failures{id}}}',
+        variables: { id },
+      },
+    });
+    expect((await status.json()).data.segmentWorkerStatus.failures).toEqual([{ id: batch }]);
+    const denied = await request.post('graphql', {
+      headers,
+      data: {
+        query: 'mutation($id:UUID!,$batch:UUID!){retrySegmentBatch(projectId:$id,id:$batch)}',
+        variables: { id, batch },
+      },
+    });
+    expect((await denied.json()).errors[0].extensions.code).toBe('FORBIDDEN');
+    await page.goto(`projects/${id}/segments`);
+    await page.getByLabel('Access token').fill(root);
+    await page.getByRole('button', { name: 'Open dashboard' }).click();
+    const issue = page.getByRole('alert').filter({ hasText: 'Segment rebuild stopped.' });
+    await expect(issue).toContainText('5 attempts');
+    await page.getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(issue).toHaveCount(0);
+    const result = await rootGraphql(
+      request,
+      'query($id:UUID!){segmentWorkerStatus(projectId:$id){failures{id}}}',
+      { id },
+    );
+    expect(result.segmentWorkerStatus.failures).toEqual([]);
+  } finally {
+    startWorker();
+  }
+});
 
 test('segment edits preserve alternative events and missing-event property filters', async ({
   page,
@@ -357,6 +506,7 @@ test('create a project, issue a source key, ingest events and see reports', asyn
   await page.getByRole('button', { name: 'Create write key' }).click();
   await expect(page.getByLabel('New key')).toHaveValue(/^cmw_/);
   const key = await page.getByLabel('New key').inputValue();
+  await page.getByRole('button', { name: 'Processing', exact: true }).click();
   await page.getByLabel('Processing delay (seconds)').fill('0');
   await page.getByRole('button', { name: 'Save settings', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Project settings saved');
@@ -453,6 +603,13 @@ test('reader sees only their project and signing out clears the session', async 
   await page.getByRole('button', { name: 'Open dashboard' }).click();
   await expect(shownProject(page)).toHaveText(name);
   await expect(page.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Campaigns', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Templates', exact: true })).toHaveCount(0);
+  await page.goto(`projects/${projectId}/campaigns/new`);
+  await expect(
+    page.getByText('Project administrator access required.', { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save campaign', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '+ New project' })).toHaveCount(0);
   await expect(page.getByLabel('Project', { exact: true }).locator('option')).toHaveCount(1);
   await page.getByRole('button', { name: 'Sign out' }).click();
@@ -681,10 +838,10 @@ test('funnel drafts stay locked and follow-up refresh failures are visible', asy
     await page.getByRole('button', { name: 'Save funnel', exact: true }).click();
     await ready;
     await expect(page.getByLabel('Name', { exact: true })).toBeDisabled();
-    await expect(page.getByRole('button', { name: '+ New funnel' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: '← Funnels' })).toBeDisabled();
     release();
     await expect(page.getByRole('alert').first()).toContainText('Test report refresh unavailable');
-    await expect(page.getByRole('button', { name: '+ New funnel' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: '← Funnels' })).toBeEnabled();
   } finally {
     release();
     await page.unrouteAll({ behavior: 'wait' });
@@ -813,4 +970,43 @@ test('a late administrator response cannot enter a new reader session', async ({
     release();
     await page.unrouteAll({ behavior: 'wait' });
   }
+});
+
+test('a nested funnel and a nested segment return to the field that created them', async ({
+  page,
+  request,
+}) => {
+  const id = await project(request, 'Nested resource editors');
+  await page.goto(`projects/${id}/segments/new`);
+  await page.getByLabel('Access token').fill(root);
+  await page.getByRole('button', { name: 'Open dashboard' }).click();
+  await page.getByLabel('Name', { exact: true }).fill('Converters');
+  await page.getByLabel('Key', { exact: true }).fill('converters');
+  await page.getByRole('combobox', { name: 'Condition', exact: true }).selectOption('funnel');
+  await page.getByRole('button', { name: '+ Create funnel' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Name', { exact: true }).fill('Upgrade');
+  await dialog.getByLabel('Key', { exact: true }).fill('upgrade');
+  await dialog.getByLabel('Event name').nth(0).fill('app_opened');
+  await dialog.getByLabel('Event name').nth(1).fill('paid');
+  await dialog.getByRole('button', { name: 'Save funnel', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Funnel Upgrade' })).toBeVisible();
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Converters');
+  await page.getByRole('button', { name: 'Save segment' }).click();
+  await expect(page.getByRole('row', { name: /Converters/ })).toBeVisible();
+  await page.getByRole('button', { name: '+ New webhook' }).click();
+  const hook = page.getByRole('dialog', { name: 'New webhook', exact: true });
+  await hook.getByLabel('Webhook name').fill('Keep my draft');
+  await hook.getByRole('button', { name: '+ Create segment' }).click();
+  const nested = page.getByRole('dialog', { name: 'Create segment', exact: true });
+  await nested.getByLabel('Name', { exact: true }).fill('Visitors');
+  await nested.getByLabel('Key', { exact: true }).fill('visitors');
+  await nested.getByLabel('Event', { exact: true }).fill('app_opened');
+  await nested.getByRole('button', { name: 'Save segment' }).click();
+  await expect(nested).toHaveCount(0);
+  await expect(hook.getByRole('button', { name: 'Segment Visitors' })).toBeVisible();
+  await expect(hook.getByLabel('Webhook name')).toHaveValue('Keep my draft');
+  await hook.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByRole('row', { name: /Visitors/ })).toBeVisible();
 });

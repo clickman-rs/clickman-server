@@ -21,6 +21,8 @@ impl Default for RateLimit {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ProjectSettings {
+    /// Publisher changes go through set_segment_mode so the comparison runs under lock.
+    pub segment_mode: String,
     pub allowed_origins: Vec<String>,
     pub filter_fragments: Vec<String>,
     pub max_event_age_days: u32,
@@ -32,6 +34,7 @@ pub struct ProjectSettings {
 impl Default for ProjectSettings {
     fn default() -> Self {
         Self {
+            segment_mode: "live".into(),
             allowed_origins: Vec::new(),
             filter_fragments: clickman_protocol::DEFAULT_FRAGMENTS
                 .iter()

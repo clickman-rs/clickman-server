@@ -5,6 +5,8 @@ export const clickmanSections = [
   'retention',
   'funnels',
   'segments',
+  'campaigns',
+  'templates',
   'events',
   'settings',
 ] as const;
@@ -26,7 +28,11 @@ export type DestinationCreator = (input: {
   region: string;
 }) => Promise<void>;
 
+export type EditorRoute = 'new' | { id: string };
+export type OpenEditor = (editor?: EditorRoute) => void;
+
 export interface ClickmanRoute {
+  editor?: EditorRoute;
   projectId: string | null;
   section: ClickmanSection;
 }

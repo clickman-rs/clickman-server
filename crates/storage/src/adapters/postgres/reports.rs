@@ -1,16 +1,35 @@
-use crate::{Error, Result, lock_project, sql};
-use crate::{management::load_funnels, reports::save};
+use crate::{Error, Result, sql};
+use crate::{
+    management::load_funnels,
+    reports::{publish, revision},
+};
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use clickman_analytics::{Activity, Occurrence, actives, decode, retention};
-use sea_orm::{ConnectionTrait, TransactionTrait};
+use sea_orm::{AccessMode, ConnectionTrait, IsolationLevel, TransactionTrait};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 impl super::PostgresContext<'_> {
     pub async fn refresh_reports(&self, project: Uuid, now: DateTime<Utc>) -> Result<()> {
-        let tx = self.db.begin().await?;
-        lock_project(&tx, project).await?;
+        let tx = match self.db {
+            crate::Connection::Pool(pool) => {
+                pool.begin_with_config(
+                    Some(IsolationLevel::RepeatableRead),
+                    Some(AccessMode::ReadOnly),
+                )
+                .await?
+            }
+            crate::Connection::Transaction(outer) => {
+                // A savepoint inherits its host transaction's isolation level.
+                // Preserve the original snapshot guarantee for transaction-scoped
+                // callers. Background workers use the pooled branch above.
+                let tx = outer.begin().await?;
+                crate::lock_project(&tx, project).await?;
+                tx
+            }
+        };
+        let revision = revision(&tx, project).await?;
         let today = now.date_naive();
         let first = today - Duration::days(119);
         let canonical = crate::identity::canonical_ids(&tx, project).await?;
@@ -38,8 +57,9 @@ impl super::PostgresContext<'_> {
             }
         }
         let activity: Vec<_> = activity.into_values().collect();
-        save(&tx, project, "actives", actives(&activity, today), now).await?;
-        save(&tx, project, "retention", retention(&activity, today), now).await?;
+        let mut reports = serde_json::Map::new();
+        reports.insert("actives".into(), actives(&activity, today));
+        reports.insert("retention".into(), retention(&activity, today));
         let funnels = load_funnels(&tx, project).await?;
         let from = funnels
             .iter()
@@ -120,18 +140,14 @@ impl super::PostgresContext<'_> {
                 .cmp(&a["events"].as_u64())
                 .then(a["event"].as_str().cmp(&b["event"].as_str()))
         });
-        save(&tx, project, "events", json!({"events":totals}), now).await?;
+        reports.insert("events".into(), json!({"events":totals}));
         for (funnel, journey) in funnels.iter().zip(journeys) {
-            save(
-                &tx,
-                project,
-                &format!("funnel:{}", funnel.key),
+            reports.insert(
+                format!("funnel:{}", funnel.key),
                 funnel.compute(journey, now),
-                now,
-            )
-            .await?;
+            );
         }
         tx.commit().await?;
-        Ok(())
+        publish(self.db, project, revision, reports, now).await
     }
 }

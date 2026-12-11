@@ -1,6 +1,9 @@
 use super::{ClickHouseAdapter, observations};
-use crate::{Error, MetadataStore, Result, lock_project, sql};
-use crate::{management::load_funnels, reports::save};
+use crate::{Error, MetadataStore, Result, sql};
+use crate::{
+    management::load_funnels,
+    reports::{publish, revision},
+};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use clickhouse::Row;
 use clickman_analytics::{Activity, actives, retention};
@@ -32,7 +35,14 @@ impl ClickHouseAdapter {
         now: DateTime<Utc>,
     ) -> Result<()> {
         let tx = metadata.db.begin().await?;
-        lock_project(&tx, project).await?;
+        // ClickHouse snapshots are per SELECT. Keep archive rotation, pruning
+        // and erasure out of this group of queries without locking event intake.
+        tx.execute_raw(sql(
+            "SELECT pg_advisory_xact_lock_shared(hashtextextended($1::uuid::text,812))",
+            vec![project.into()],
+        ))
+        .await?;
+        let revision = revision(&tx, project).await?;
         let today = now.date_naive();
         let first = today - Duration::days(119);
         let actors = tx.query_all_raw(sql("SELECT c.id,a.external_id,c.first_seen_on FROM clickman_actors a JOIN clickman_actors c ON c.project_id=a.project_id AND c.id=COALESCE(a.merged_into_id,a.id) WHERE a.project_id=$1 AND a.erased_at IS NULL AND c.erased_at IS NULL AND c.has_events AND c.external_id<>'*'",vec![project.into()])).await?;
@@ -66,8 +76,9 @@ impl ClickHouseAdapter {
             target.days.extend(&item.days);
         }
         let activity: Vec<_> = canonical.into_values().collect();
-        save(&tx, project, "actives", actives(&activity, today), now).await?;
-        save(&tx, project, "retention", retention(&activity, today), now).await?;
+        let mut reports = serde_json::Map::new();
+        reports.insert("actives".into(), actives(&activity, today));
+        reports.insert("retention".into(), retention(&activity, today));
         let events = Self::bounded("event totals", self.client.query("SELECT event,external_id,count() AS events FROM events FINAL WHERE project_id=? AND toDate(occurred_at) BETWEEN toDate(?) AND toDate(?) GROUP BY event,external_id").bind(project).bind((today-Duration::days(29)).to_string()).bind(today.to_string()).fetch_all::<EventTotal>()).await?;
         let mut tallies: BTreeMap<String, (u64, BTreeSet<i64>)> = BTreeMap::new();
         for row in events {
@@ -84,7 +95,7 @@ impl ClickHouseAdapter {
                 .cmp(&a["events"].as_u64())
                 .then(a["event"].as_str().cmp(&b["event"].as_str()))
         });
-        save(&tx, project, "events", json!({"events":totals}), now).await?;
+        reports.insert("events".into(), json!({"events":totals}));
         for funnel in load_funnels(&tx, project).await? {
             let request = self
                 .client
@@ -105,16 +116,12 @@ impl ClickHouseAdapter {
                 "funnel observations",
             )
             .await?;
-            save(
-                &tx,
-                project,
-                &format!("funnel:{}", funnel.key),
+            reports.insert(
+                format!("funnel:{}", funnel.key),
                 funnel.compute(occurrences, now),
-                now,
-            )
-            .await?;
+            );
         }
         tx.commit().await?;
-        Ok(())
+        publish(&metadata.db, project, revision, reports, now).await
     }
 }

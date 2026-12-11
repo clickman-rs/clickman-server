@@ -1,0 +1,30 @@
+[package]
+name = "clickman-campaigns"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+clickman-destinations.workspace = true
+clickman-storage.workspace = true
+email_address = "0.2"
+jsonschema = { version = "0.58", default-features = false }
+liquid = "0.26"
+liquid-core = "0.26"
+liquid-lib = "0.26"
+reqwest.workspace = true
+subtle.workspace = true
+url.workspace = true
+sea-orm.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

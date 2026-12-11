@@ -1,7 +1,7 @@
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -223,6 +223,98 @@ impl Funnel {
         json!({"key": self.key, "name": self.name, "steps": steps, "days": days.into_iter().map(|(day, actors)| json!({"day":day, "actors":actors})).collect::<Vec<_>>(), "breakdown_key":self.breakdown, "breakdown":breakdown.into_iter().take(10).map(|(value, actors)|json!({"value":value,"actors":actors})).collect::<Vec<_>>()})
     }
 
+    /// The suffix that controls which event advances a step when timestamps tie.
+    /// Callers may project fields outside the predicates away for membership.
+    pub fn segment_tie_key(&self, o: &Occurrence) -> (usize, String, String) {
+        let rank = self
+            .steps
+            .iter()
+            .position(|step| step.matches(o))
+            .unwrap_or(self.steps.len());
+        let predicates: BTreeMap<_, _> = self
+            .steps
+            .iter()
+            .flat_map(|s| s.filters.keys())
+            .map(|k| (k, o.fields.get(k).unwrap_or(&Value::Null)))
+            .collect();
+        (
+            rank,
+            o.event.clone(),
+            serde_json::to_string(&predicates).expect("JSON predicates"),
+        )
+    }
+    pub fn window_millis(&self) -> i64 {
+        duration(&self.window)
+            .expect("validated window")
+            .num_milliseconds()
+    }
+
+    fn order_journey(&self, journey: &mut [Occurrence]) {
+        journey.sort_by_key(|occurrence| occurrence.at);
+        for tied in journey.chunk_by_mut(|a, b| a.at == b.at) {
+            if tied.len() < 2 {
+                continue;
+            }
+            // Reports retain full fields; segment reads project predicates.
+            // Predicate order must agree in both representations. Missing
+            // and explicit null match identically, so normalize them here.
+            // Cache only keys for actual timestamp ties, not every event.
+            tied.sort_by_cached_key(|occurrence| {
+                (
+                    self.segment_tie_key(occurrence),
+                    serde_json::to_string(&occurrence.fields).expect("JSON fields"),
+                )
+            });
+        }
+    }
+
+    /// Build per-step positions once when evaluating many time boundaries for one actor.
+    pub(crate) fn segment_path(
+        &self,
+        mut history: Vec<Occurrence>,
+    ) -> impl Fn(i64, i64) -> Vec<i64> {
+        self.order_journey(&mut history);
+        let matches: Vec<Vec<usize>> = self
+            .steps
+            .iter()
+            .map(|step| {
+                history
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, o)| step.matches(o))
+                    .map(|(i, _)| i)
+                    .collect()
+            })
+            .collect();
+        let times: Vec<_> = history.into_iter().map(|o| o.at).collect();
+        let window = duration(&self.window)
+            .expect("validated window")
+            .num_milliseconds();
+        move |begin, end| {
+            let first = &matches[0];
+            let offset = first.partition_point(|i| times[*i] < begin);
+            let Some(&mut_pos) = first.get(offset) else {
+                return Vec::new();
+            };
+            let mut pos = mut_pos;
+            if times[pos] > end {
+                return Vec::new();
+            }
+            let until = (times[pos] + window).min(end);
+            let mut path = vec![times[pos]];
+            for step in matches.iter().skip(1) {
+                let idx = step.partition_point(|i| *i <= pos);
+                let Some(&next) = step.get(idx) else { break };
+                if times[next] > until {
+                    break;
+                }
+                path.push(times[next]);
+                pos = next;
+            }
+            path
+        }
+    }
+
     /// One first-entry journey per actor, shared by reports and saved segments.
     pub fn paths(&self, occurrences: Vec<Occurrence>, now: DateTime<Utc>) -> Vec<Vec<Occurrence>> {
         let mut journeys: HashMap<i64, Vec<Occurrence>> = HashMap::new();
@@ -234,41 +326,9 @@ impl Funnel {
         }
         let first = self.from(now).timestamp_millis();
         let last = now.timestamp_millis();
-        let predicate_keys: BTreeSet<_> = self
-            .steps
-            .iter()
-            .flat_map(|step| step.filters.keys().map(String::as_str))
-            .collect();
         let mut result = Vec::new();
         for mut journey in journeys.into_values() {
-            let rank = |o: &Occurrence| {
-                self.steps
-                    .iter()
-                    .position(|s| s.matches(o))
-                    .unwrap_or(self.steps.len())
-            };
-            journey.sort_by_key(|occurrence| occurrence.at);
-            for tied in journey.chunk_by_mut(|a, b| a.at == b.at) {
-                if tied.len() < 2 {
-                    continue;
-                }
-                // Reports retain full fields; segment reads project predicates.
-                // Predicate order must agree in both representations. Missing
-                // and explicit null match identically, so normalize them here.
-                // Cache only keys for actual timestamp ties, not every event.
-                tied.sort_by_cached_key(|occurrence| {
-                    let predicates: BTreeMap<_, _> = predicate_keys
-                        .iter()
-                        .map(|key| (*key, occurrence.fields.get(*key).unwrap_or(&Value::Null)))
-                        .collect();
-                    (
-                        rank(occurrence),
-                        occurrence.event.clone(),
-                        serde_json::to_string(&predicates).expect("JSON predicates"),
-                        serde_json::to_string(&occurrence.fields).expect("JSON fields"),
-                    )
-                });
-            }
+            self.order_journey(&mut journey);
             let Some(mut position) = journey
                 .iter()
                 .position(|o| (first..=last).contains(&o.at) && self.steps[0].matches(o))

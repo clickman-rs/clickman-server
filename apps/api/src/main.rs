@@ -44,6 +44,7 @@ async fn main() -> Result<()> {
     let authenticator = StandaloneAuthenticator::new(storage.clone(), &token)?;
     let trust_proxy = std::env::var("CLICKMAN_TRUST_PROXY_HEADERS").is_ok_and(|v| v == "1");
     let engine = Engine::new(storage)?
+        .with_standalone_mail()?
         .with_authenticator(Arc::new(authenticator))
         .trust_proxy_headers(trust_proxy);
     let web =

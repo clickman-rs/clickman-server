@@ -1,7 +1,7 @@
 # Clickman dashboard for Svelte
 
 One analytics workspace for the standalone Clickman application and Svelte hosts.
-Includes projects, activity, events, retention, funnels, segments, signed webhooks, event
+Includes projects, activity, events, retention, funnels, segments, campaigns, message templates, signed webhooks, event
 catalogs, source/access keys, processing settings, destinations and privacy erasure. Server
 authorization controls the available operations.
 
@@ -16,7 +16,7 @@ Build/pack it using the commands below, copy it into the host repository, then
 install it by relative path:
 
 ```sh
-pnpm add ./vendor/clickman-dashboard-0.5.0.tgz
+pnpm add ./vendor/clickman-dashboard-0.6.0-review.7.tgz
 ```
 
 ```svelte
@@ -41,8 +41,7 @@ pnpm add ./vendor/clickman-dashboard-0.5.0.tgz
 This example keeps navigation in component state. A routed host derives `route`
 from its URL and implements `onnavigate` with its router. `projectId` is a
 canonical UUID or `null`; a null selection opens the first accessible project.
-Sections are `overview`, `retention`, `funnels`, `segments`, `events` and `settings`, exported
-as `clickmanSections`. `events` lists the ClickMan standard events and the event catalog each
+The `clickmanSections` export includes `overview`, `retention`, `funnels`, `segments`, `campaigns`, `templates`, `events` and `settings`. Use `parseClickmanRoute(parts)` and `clickmanRoutePath(route)` on both sides of the host router. Editors use `/<section>/new` and `/<section>/edit/<id>` below the project. Campaigns and segments use their UUID, funnels and templates their key. `events` lists the ClickMan standard events and the event catalog each
 source saved with the `saveCatalog` GraphQL mutation, and copies the shown events as Markdown.
 Once the events report exists, it also shows how often each declared event was seen in the last
 30 days and lists the observed events no catalog declares. Creating a project navigates to its

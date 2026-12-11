@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
-const ROTATION_PAGE: u64 = 20_000;
+const ROTATION_PAGE: i64 = 1024;
 
 impl super::PostgresContext<'_> {
     pub async fn insert(
@@ -56,11 +56,37 @@ impl super::PostgresContext<'_> {
             return Err(Error::Invalid("write key revoked".into()));
         }
         let input:Vec<_>=events.iter().map(|e|json!({"message_id":e.message_id,"occurred_at":utc(e.occurred_at),"external_id":e.external_id,"event":e.event,"properties":e.properties,"context":e.context})).collect();
-        let inserted=tx.query_all_raw(sql("INSERT INTO clickman_events(project_id,message_id,source,occurred_at,received_at,external_id,event,properties,context) SELECT $1,message_id,$2,occurred_at,$3,external_id,event,properties,context FROM jsonb_to_recordset($4) AS e(message_id uuid,occurred_at timestamptz,external_id text,event text,properties jsonb,context jsonb) ON CONFLICT(project_id,message_id) DO NOTHING RETURNING message_id",vec![project.into(),source.into(),received_at.into(),json!(input).into()])).await?;
+        let inserted=tx.query_all_raw(sql("INSERT INTO clickman_events(project_id,message_id,source,occurred_at,received_at,external_id,event,properties,context) SELECT $1,message_id,$2,occurred_at,$3,external_id,event,properties,context FROM jsonb_to_recordset($4) AS e(message_id uuid,occurred_at timestamptz,external_id text,event text,properties jsonb,context jsonb) ON CONFLICT(project_id,origin,message_id) DO NOTHING RETURNING message_id",vec![project.into(),source.into(),received_at.into(),json!(input).into()])).await?;
         let ids: Vec<Uuid> = inserted
             .iter()
             .map(|r| r.try_get("", "message_id"))
             .collect::<std::result::Result<_, _>>()?;
+        // Protect other sources while a stopped/overloaded consumer has a sustained
+        // backlog. The entire new batch rolls back; an all-duplicate retry still succeeds.
+        if key.is_some() && !ids.is_empty() {
+            let names: Vec<_> = events.iter().map(|event| event.event.clone()).collect();
+            let overloaded = tx.query_one_raw(sql("SELECT 1 WHERE EXISTS(
+                SELECT FROM clickman_segment_dependencies WHERE project_id=$1 AND NOT confirmed AND event=ANY($3))
+                AND EXISTS(SELECT FROM clickman_segment_facts WHERE project_id=$1 AND source=$2 AND pending AND accepted_at<clock_timestamp()-interval '30 seconds' OFFSET 2047 LIMIT 1)",
+                vec![project.into(), source.into(), names.into()])).await?.is_some();
+            if overloaded {
+                // The capture trigger has already matched predicates. Only new dirty facts
+                // consume capacity; a replay can share a batch with unrelated analytics.
+                let added_work = tx
+                    .query_one_raw(sql(
+                        "SELECT 1 FROM clickman_segment_facts WHERE project_id=$1 AND NOT confirmed
+                     AND message_id=ANY($2) AND pending LIMIT 1",
+                        vec![project.into(), ids.clone().into()],
+                    ))
+                    .await?
+                    .is_some();
+                if added_work {
+                    return Err(Error::Capacity {
+                        retry_after_seconds: 5,
+                    });
+                }
+            }
+        }
         if !ids.is_empty() {
             tx.execute_raw(sql("INSERT INTO clickman_deliveries(project_id,destination_id,message_id) SELECT $1,d.id,j.value::uuid FROM clickman_destinations d CROSS JOIN jsonb_array_elements_text($2) j WHERE d.project_id=$1 ON CONFLICT DO NOTHING",vec![project.into(),json!(ids).into()])).await?;
         }
@@ -72,11 +98,11 @@ impl super::PostgresContext<'_> {
         let mut rotated = 0;
         loop {
             let tx = self.db.begin().await?;
-            let p = lock_project(&tx, project).await?;
+            let p = crate::lock_rotation(&tx, project).await?;
             let settings: ProjectSettings =
                 serde_json::from_value(p.settings).map_err(|e| Error::Invalid(e.to_string()))?;
             let cutoff = now - Duration::seconds(settings.rotation_lag_seconds.into());
-            let raw=tx.query_all_raw(sql("SELECT message_id,occurred_at,external_id,event,properties,context FROM clickman_events WHERE project_id=$1 AND rotated_at IS NULL AND received_at <= $2 ORDER BY received_at,message_id LIMIT 20000",vec![project.into(),cutoff.into()])).await?;
+            let raw=tx.query_all_raw(sql("SELECT message_id,occurred_at,external_id,event,properties,context FROM clickman_events WHERE origin='event' AND project_id=$1 AND rotated_at IS NULL AND received_at <= $2 ORDER BY received_at,message_id LIMIT $3",vec![project.into(),cutoff.into(),ROTATION_PAGE.into()])).await?;
             if raw.is_empty() {
                 tx.commit().await?;
                 break;
@@ -114,6 +140,19 @@ impl super::PostgresContext<'_> {
                     .or_insert(at.date_naive());
                 parsed.push((message_id, at, external, event, fields));
             }
+            let indexed: BTreeSet<String> = tx.query_all_raw(sql("SELECT event FROM clickman_segment_sources WHERE project_id=$1 AND NOT confirmed AND phase<>'dormant' AND event IN (SELECT jsonb_array_elements_text($2))",vec![project.into(),json!(names).into()])).await?.into_iter().map(|row| row.try_get("", "event")).collect::<std::result::Result<_, _>>()?;
+            let seed: Vec<_> = parsed.iter().filter(|(_,_,external,event,_)| external!="*" && indexed.contains(event)).map(|(id,at,external,event,fields)| json!({"id":id,"external_id":external,"event":event,"occurred_at":at,"fields":fields})).collect();
+            if !seed.is_empty() {
+                tx.execute_raw(sql(
+                    "SELECT clickman_capture_segment_facts($1,false,$2,false)",
+                    vec![project.into(), json!(seed).into()],
+                ))
+                .await?;
+            }
+            // A subscription can be paused after intake and before rotation. Rows
+            // already indexed must still go into sealed/indexed chunks on that day.
+            let raw_ids: Vec<_> = parsed.iter().map(|v| v.0).collect();
+            let captured:BTreeSet<Uuid>=tx.query_all_raw(sql("SELECT message_id FROM clickman_segment_facts WHERE project_id=$1 AND NOT confirmed AND message_id=ANY($2)",vec![project.into(),raw_ids.into()])).await?.into_iter().map(|r|r.try_get("","message_id")).collect::<std::result::Result<_,_>>()?;
             let names = dictionary(&tx, project, "clickman_event_names", "name", names).await?;
             let keys = dictionary(&tx, project, "clickman_keys", "key", keys).await?;
             let input:Vec<_>=first_days.into_iter().map(|(external_id,first_seen_on)|json!({"external_id":external_id,"first_seen_on":first_seen_on})).collect();
@@ -123,9 +162,9 @@ impl super::PostgresContext<'_> {
                 .map(|r| Ok((r.try_get("", "external_id")?, r.try_get("", "id")?)))
                 .collect::<std::result::Result<_, sea_orm::DbErr>>()?;
             crate::identity::propagate_cohorts(&tx, project).await?;
-            let mut groups: BTreeMap<(NaiveDate, i64), Vec<Row>> = BTreeMap::new();
+            let mut groups: BTreeMap<(NaiveDate, i64, bool), Vec<Row>> = BTreeMap::new();
             let mut bits: BTreeMap<(i64, i32), Vec<u8>> = BTreeMap::new();
-            for (_, at, external, event, fields) in &parsed {
+            for (message, at, external, event, fields) in &parsed {
                 let day = at.date_naive();
                 let actor = actors[external];
                 let millis = at.timestamp_millis()
@@ -134,30 +173,37 @@ impl super::PostgresContext<'_> {
                         .unwrap()
                         .and_utc()
                         .timestamp_millis();
-                groups.entry((day, names[event])).or_default().push(Row {
-                    millisecond: millis,
-                    actor,
-                    fields: fields.iter().map(|(k, v)| (keys[k], v.clone())).collect(),
-                });
+                groups
+                    .entry((
+                        day,
+                        names[event],
+                        indexed.contains(event) || captured.contains(message),
+                    ))
+                    .or_default()
+                    .push(Row {
+                        millisecond: millis,
+                        actor,
+                        fields: fields.iter().map(|(k, v)| (keys[k], v.clone())).collect(),
+                    });
                 if external != "*" {
                     bits.entry((actor, day.year()))
                         .or_insert_with(|| vec![b'0'; 366])[day.ordinal0() as usize] = b'1';
                 }
             }
-            for ((day, event), rows) in &groups {
-                append(&tx, project, *day, *event, rows.clone()).await?;
+            for ((day, event, indexed), rows) in &groups {
+                append(&tx, project, *day, *event, rows.clone(), *indexed).await?;
                 recount(&tx, project, *day, *event).await?;
             }
-            for ((actor, year), days) in bits {
-                let days = String::from_utf8(days).expect("ascii bits");
-                tx.execute_raw(sql("INSERT INTO clickman_actor_days(project_id,actor_id,year,days) VALUES($1,$2,$3,$4::varbit) ON CONFLICT(project_id,actor_id,year) DO UPDATE SET days=clickman_actor_days.days | EXCLUDED.days",vec![project.into(),actor.into(),year.into(),days.into()])).await?;
-            }
+            let days:Vec<_>=bits.into_iter().map(|((actor,year),days)|json!({"actor":actor,"year":year,"days":String::from_utf8(days).expect("ascii bits")})).collect();
+            tx.execute_raw(sql("INSERT INTO clickman_actor_days(project_id,actor_id,year,days)
+                 SELECT $1,n.actor,n.year,n.days::varbit FROM jsonb_to_recordset($2) n(actor bigint,year integer,days text) ORDER BY n.actor,n.year
+                 ON CONFLICT(project_id,actor_id,year) DO UPDATE SET days=clickman_actor_days.days | EXCLUDED.days",vec![project.into(),json!(days).into()])).await?;
             let ids: Vec<_> = parsed.iter().map(|p| p.0).collect();
-            tx.execute_raw(sql("UPDATE clickman_events SET rotated_at=$3 WHERE project_id=$1 AND message_id IN (SELECT value::uuid FROM jsonb_array_elements_text($2))",vec![project.into(),json!(ids).into(),now.into()])).await?;
+            tx.execute_raw(sql("UPDATE clickman_events SET rotated_at=$3 WHERE origin='event' AND project_id=$1 AND message_id IN (SELECT value::uuid FROM jsonb_array_elements_text($2))",vec![project.into(),json!(ids).into(),now.into()])).await?;
             let count = parsed.len() as u64;
             tx.commit().await?;
             rotated += count;
-            if count < ROTATION_PAGE {
+            if count < ROTATION_PAGE as u64 {
                 break;
             }
         }
@@ -166,10 +212,15 @@ impl super::PostgresContext<'_> {
 
     pub async fn prune(&self, project: Uuid, now: DateTime<Utc>) -> Result<u64> {
         let tx = self.db.begin().await?;
-        let p = lock_project(&tx, project).await?;
+        let p = crate::lock_rotation(&tx, project).await?;
         let settings: ProjectSettings =
             serde_json::from_value(p.settings).map_err(|e| Error::Invalid(e.to_string()))?;
-        let deleted=tx.execute_raw(sql("DELETE FROM clickman_events e WHERE e.project_id=$1 AND e.rotated_at IS NOT NULL AND e.received_at < $2 AND NOT EXISTS(SELECT 1 FROM clickman_deliveries d WHERE d.project_id=e.project_id AND d.message_id=e.message_id AND d.completed_at IS NULL)",vec![project.into(),(now-Duration::days(settings.dedup_window_days.into())).into()])).await?.rows_affected();
+        let deleted = crate::adapters::prune_inbox(
+            &tx,
+            project,
+            now - Duration::days(settings.dedup_window_days.into()),
+        )
+        .await?;
         if let Some(retention) = settings.retention_days {
             let boundary = (now - Duration::days(retention.into()))
                 .date_naive()
@@ -210,11 +261,17 @@ impl super::PostgresContext<'_> {
             ));
         }
         let tx = self.db.begin().await?;
+        tx.execute_raw(sql(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text,955))",
+            vec![project.into()],
+        ))
+        .await?;
         lock_project(&tx, project).await?;
         let family = crate::identity::identity_family(&tx, project, external).await?;
+        let campaigns = crate::identity::erase_campaign_data(&tx, project, &family).await?;
         let raw = tx
             .execute_raw(sql(
-                "DELETE FROM clickman_events WHERE project_id=$1 AND external_id IN (SELECT value FROM jsonb_array_elements_text($2))",
+                "DELETE FROM clickman_events WHERE origin='event' AND project_id=$1 AND external_id IN (SELECT value FROM jsonb_array_elements_text($2))",
                 vec![project.into(), json!(family).into()],
             ))
             .await?
@@ -228,6 +285,16 @@ impl super::PostgresContext<'_> {
         let has_actors = !actors.is_empty();
         for actor in actors {
             let actor: i64 = actor.try_get("", "id")?;
+            tx.execute_raw(sql(
+                "DELETE FROM clickman_segment_entries WHERE project_id=$1 AND actor_id=$2",
+                vec![project.into(), actor.into()],
+            ))
+            .await?;
+            tx.execute_raw(sql(
+                "DELETE FROM clickman_segment_facts WHERE project_id=$1 AND actor_id=$2",
+                vec![project.into(), actor.into()],
+            ))
+            .await?;
             tx.execute_raw(sql(
                 "DELETE FROM clickman_segment_members WHERE project_id=$1 AND actor_id=$2",
                 vec![project.into(), actor.into()],
@@ -279,7 +346,7 @@ impl super::PostgresContext<'_> {
         ))
         .await?;
         tx.commit().await?;
-        Ok(raw > 0 || has_actors)
+        Ok(campaigns || raw > 0 || has_actors)
     }
 }
 
@@ -301,12 +368,15 @@ async fn append(
     day: NaiveDate,
     event: i64,
     mut rows: Vec<Row>,
+    indexed: bool,
 ) -> Result<()> {
-    let last=db.query_one_raw(sql("SELECT seq,events,payload FROM clickman_chunks WHERE project_id=$1 AND day=$2 AND event_name_id=$3 ORDER BY seq DESC LIMIT 1",vec![project.into(),day.into(),event.into()])).await?;
+    let last=db.query_one_raw(sql("SELECT seq,events,payload,segment_indexed FROM clickman_chunks WHERE project_id=$1 AND day=$2 AND event_name_id=$3 ORDER BY seq DESC LIMIT 1",vec![project.into(),day.into(),event.into()])).await?;
     let mut seq = 1i32;
     if let Some(last) = last {
         seq = last.try_get("", "seq")?;
-        if last.try_get::<i32>("", "events")? < CHUNK_EVENTS as i32 {
+        if last.try_get::<i32>("", "events")? < CHUNK_EVENTS as i32
+            && last.try_get::<bool>("", "segment_indexed")? == indexed
+        {
             let payload: Vec<u8> = last.try_get("", "payload")?;
             let mut existing = decode(&payload)?;
             existing.append(&mut rows);
@@ -317,7 +387,11 @@ async fn append(
     }
     rows.sort_by_key(|r| r.millisecond);
     for (offset, chunk) in partition(&rows)?.into_iter().enumerate() {
-        save_chunk(db, project, day, event, seq + offset as i32, chunk).await?;
+        let number = seq + offset as i32;
+        save_chunk(db, project, day, event, number, chunk).await?;
+        if indexed {
+            db.execute_raw(sql("UPDATE clickman_chunks SET segment_indexed=true WHERE project_id=$1 AND day=$2 AND event_name_id=$3 AND seq=$4 AND NOT segment_indexed",vec![project.into(),day.into(),event.into(),number.into()])).await?;
+        }
     }
     Ok(())
 }

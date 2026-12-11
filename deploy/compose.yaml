@@ -1,3 +1,9 @@
+x-campaign-email: &campaign-email
+  CLICKMAN_WRITE_KEY_ENCRYPTION_KEY: ${CLICKMAN_WRITE_KEY_ENCRYPTION_KEY:-${CLICKMAN_ADMIN_TOKEN:?Set CLICKMAN_ADMIN_TOKEN}}
+  CLICKMAN_POSTMARK_PROJECT_ID:
+  CLICKMAN_POSTMARK_API_KEY:
+  CLICKMAN_POSTMARK_WEBHOOK_SECRET:
+
 services:
   postgres:
     image: postgres:18-bookworm
@@ -18,6 +24,7 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
     environment:
+      <<: *campaign-email
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL using postgres as the host}
       CLICKMAN_ADMIN_TOKEN: ${CLICKMAN_ADMIN_TOKEN:?Set CLICKMAN_ADMIN_TOKEN}
       RUST_LOG: clickman=info,tower_http=info
@@ -31,6 +38,7 @@ services:
     image: clickman-server:local
     command: ["clickman-worker"]
     environment:
+      <<: *campaign-email
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
       RUST_LOG: clickman=info,apalis=info
     depends_on:

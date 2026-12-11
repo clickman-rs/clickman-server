@@ -13,15 +13,15 @@ fn invalid() -> Error {
 
 impl Cipher {
     pub fn new(secret: &[u8]) -> Result<Self> {
+        Self::with_context(secret, b"clickman/write-keys/aes-256-gcm/v1")
+    }
+    pub fn with_context(secret: &[u8], context: &[u8]) -> Result<Self> {
         if secret.len() < 32 {
             return Err(Error::Invalid(
                 "write key encryption requires at least 32 secret bytes".into(),
             ));
         }
-        let key = hmac::sign(
-            &hmac::Key::new(hmac::HMAC_SHA256, secret),
-            b"clickman/write-keys/aes-256-gcm/v1",
-        );
+        let key = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, secret), context);
         Ok(Self(aead::LessSafeKey::new(
             aead::UnboundKey::new(&aead::AES_256_GCM, key.as_ref()).map_err(|_| invalid())?,
         )))

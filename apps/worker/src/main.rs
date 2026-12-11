@@ -1,18 +1,5 @@
 use anyhow::{Context, Result};
-use apalis::prelude::*;
-use apalis_cron::{CronStream, Schedule};
 use clickman_engine::Engine;
-use clickman_jobs::Jobs;
-use std::str::FromStr;
-
-#[derive(Default, Debug, Clone)]
-struct Maintenance;
-
-async fn tick(_: Maintenance, jobs: Data<Jobs>) {
-    if let Err(error) = jobs.tick().await {
-        tracing::error!(%error,"maintenance tick failed");
-    }
-}
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -23,21 +10,38 @@ async fn main() -> Result<()> {
         )
         .init();
     let url = std::env::var("DATABASE_URL").context("DATABASE_URL is required")?;
-    let storage = clickman_storage::Storage::connect(&url, 4)
+    let storage = clickman_storage::Storage::connect(&url, 6)
         .await?
         .with_analytics_adapter(clickman_storage::adapters::from_environment()?);
+    let storage = match std::env::var("CLICKMAN_WRITE_KEY_ENCRYPTION_KEY")
+        .or_else(|_| std::env::var("CLICKMAN_ADMIN_TOKEN"))
+    {
+        Ok(secret) => storage.with_write_key_secret(secret.as_bytes())?,
+        Err(std::env::VarError::NotPresent) => storage,
+        Err(error) => return Err(error.into()),
+    };
     storage.migrate().await?;
-    let engine = Engine::new(storage)?;
-    // Run immediately after restart; missed cron ticks are not durable work.
-    engine.jobs().tick().await?;
-    let schedule = Schedule::from_str(
-        &std::env::var("CLICKMAN_MAINTENANCE_CRON").unwrap_or_else(|_| "0 * * * * *".into()),
-    )
-    .context("invalid CLICKMAN_MAINTENANCE_CRON")?;
-    let worker = WorkerBuilder::new("clickman-maintenance")
-        .data(engine.jobs().clone())
-        .backend(CronStream::new(schedule))
-        .build_fn(tick);
-    tokio::select! { _=worker.run()=>{}, _=clickman_engine::shutdown_signal()=>{} }
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        match args.as_slice() {
+            [cmd, project] if cmd == "compare-segments" => {
+                println!("{}", storage.compare_segments(project.parse()?).await?)
+            }
+            [cmd, project, mode] if cmd == "segment-mode" => {
+                storage.set_segment_mode(project.parse()?, mode).await?
+            }
+            _ => anyhow::bail!(
+                "usage: clickman-worker [compare-segments PROJECT | segment-mode PROJECT legacy|shadow|live]"
+            ),
+        }
+        return Ok(());
+    }
+    let sender = clickman_destinations::WebhookSender::default().allow_private_networks(
+        std::env::var("CLICKMAN_ALLOW_PRIVATE_WEBHOOKS").as_deref() == Ok("1"),
+    );
+    let engine = Engine::new(storage)?
+        .with_standalone_mail()?
+        .with_webhook_sender(sender);
+    tokio::select! { result=engine.jobs().run_worker()=>result?, _=clickman_engine::shutdown_signal()=>{} }
     Ok(())
 }

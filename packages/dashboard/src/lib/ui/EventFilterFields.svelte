@@ -1,5 +1,8 @@
 <script lang="ts">
   import { Button } from './index';
+  import { getEventChoices } from '../events/options';
+  const readOptions = getEventChoices();
+  const uid = $props.id();
   import type { FilterDraft } from './forms';
   let {
     filter = $bindable(),
@@ -8,6 +11,10 @@
   }: { filter: FilterDraft; eventLabel?: string; filtersLabel?: string } = $props();
 </script>
 
+<datalist id={uid}
+  >{#each readOptions().filter((o) => o.key.startsWith('event:')) as o}<option value={o.name}
+    ></option>{/each}</datalist
+>
 <div class="cm:grid cm:items-start cm:gap-3 cm:sm:grid-cols-2">
   <div class="cm:grid cm:gap-2">
     {#each filter.events as _, index}
@@ -15,6 +22,7 @@
         <label class="cm:flex-1">
           {index === 0 ? eventLabel : `${eventLabel} alternative ${index + 1}`}
           <input
+            list={uid}
             bind:value={filter.events[index]}
             required
             maxlength="200"

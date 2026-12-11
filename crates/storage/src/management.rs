@@ -88,10 +88,18 @@ impl MetadataStore {
         .insert(&self.db)
         .await?)
     }
-    pub async fn update_settings(&self, id: Uuid, settings: ProjectSettings) -> Result<Project> {
+    pub async fn update_settings(
+        &self,
+        id: Uuid,
+        mut settings: ProjectSettings,
+    ) -> Result<Project> {
         settings.validate()?;
         let tx = self.db.begin().await?;
-        crate::lock_project(&tx, id).await?;
+        let current = crate::lock_project(&tx, id).await?;
+        settings.segment_mode = current.settings["segment_mode"]
+            .as_str()
+            .unwrap_or("live")
+            .into();
         let saved = project::ActiveModel {
             id: Set(id),
             settings: Set(serde_json::to_value(settings).expect("serializable settings")),
@@ -163,15 +171,19 @@ impl MetadataStore {
         .exec(&tx)
         .await?;
         if changed {
-            tx.execute_raw(sql(
-                "UPDATE clickman_segments
+            let revised = tx
+                .query_all_raw(sql(
+                    "UPDATE clickman_segments
                  SET revision=revision+1,updated_at=now(),evaluated_at=NULL
                  WHERE project_id=$1
                    AND definition->'rule'->>'kind'='funnel'
-                   AND definition->'rule'->>'funnel_key'=$2",
-                vec![project.into(), funnel.key.clone().into()],
-            ))
-            .await?;
+                   AND definition->'rule'->>'funnel_key'=$2 RETURNING id",
+                    vec![project.into(), funnel.key.clone().into()],
+                ))
+                .await?;
+            for row in revised {
+                crate::segments::compile_dependencies(&tx, project, row.try_get("", "id")?).await?;
+            }
             tx.execute_raw(sql(
                 "UPDATE clickman_webhook_deliveries d SET status='canceled'
                  FROM clickman_webhooks w

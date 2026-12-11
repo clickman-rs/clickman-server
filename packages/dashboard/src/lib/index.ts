@@ -1,3 +1,4 @@
+export { parseClickmanRoute, clickmanRoutePath } from './routes';
 export { default as ClickmanWorkspace } from './ClickmanWorkspace.svelte';
 export { default as ClickmanButton } from './ui/Button.svelte';
 export {

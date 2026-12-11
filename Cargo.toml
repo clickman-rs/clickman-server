@@ -11,6 +11,7 @@ authors = ["LockVoid Labs"]
 repository = "https://github.com/lockvoid/clickman-server"
 
 [workspace.dependencies]
+clickman-campaigns = { path = "crates/campaigns" }
 clickman-protocol = { path = "crates/protocol" }
 clickman-storage = { path = "crates/storage" }
 clickman-analytics = { path = "crates/analytics" }

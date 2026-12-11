@@ -2,6 +2,7 @@ mod auth;
 pub mod body;
 mod catalog;
 mod http;
+pub mod in_app;
 mod limiter;
 mod track;
 
@@ -13,6 +14,8 @@ use clickman_storage::{Result, Storage};
 use std::sync::Arc;
 
 pub use auth::{AccessKeyAuthenticator, Authenticator, StandaloneAuthenticator};
+pub use clickman_campaigns as campaigns;
+pub use clickman_graphql::DeferredAnalyticsRefresh;
 pub use clickman_protocol::{
     Catalog, CatalogError, CatalogEvent, CatalogProperty, CatalogReason, PropertyType,
     STANDARD_EVENTS_JSON, standard_catalog,
@@ -57,8 +60,47 @@ impl Engine {
             trust_proxy_headers: false,
         })
     }
+    /// Environment-supplied Postmark secrets belong to one named standalone project.
+    pub fn with_standalone_mail(self) -> clickman_storage::Result<Self> {
+        let token = std::env::var("CLICKMAN_POSTMARK_API_KEY").ok();
+        let webhook_secret = std::env::var("CLICKMAN_POSTMARK_WEBHOOK_SECRET").ok();
+        if token.is_none() && webhook_secret.is_none() {
+            return Ok(self);
+        }
+        if token.as_ref().is_some_and(|key| key.trim().is_empty())
+            || webhook_secret.as_ref().is_some_and(|s| s.len() < 16)
+        {
+            return Err(clickman_storage::Error::Invalid(
+                "invalid Postmark configuration".into(),
+            ));
+        }
+        let p = std::env::var("CLICKMAN_POSTMARK_PROJECT_ID")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| {
+                clickman_storage::Error::Invalid(
+                    "set CLICKMAN_POSTMARK_PROJECT_ID for supplied email credentials".into(),
+                )
+            })?;
+        let mut registry = self.jobs.registry().clone();
+        registry.adapters.configure(
+            p,
+            "postmark",
+            campaigns::mail::ProjectSecrets {
+                token,
+                webhook_secret,
+            },
+        );
+        Ok(self.with_actions(registry))
+    }
     pub fn with_authenticator(mut self, authenticator: Arc<dyn Authenticator>) -> Self {
         self.authenticator = authenticator;
+        self
+    }
+    pub fn with_actions(mut self, registry: campaigns::actions::Registry) -> Self {
+        self.schema =
+            clickman_graphql::schema_with_registry(self.storage.clone(), registry.clone());
+        self.jobs = self.jobs.with_registry(registry);
         self
     }
     pub fn with_dispatcher(mut self, dispatcher: Arc<dyn Dispatcher>) -> Self {

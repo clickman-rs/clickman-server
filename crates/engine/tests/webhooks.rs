@@ -138,6 +138,8 @@ async fn signed_webhook_failure_restart_replay_and_network_policy_are_real() {
     let delivery = storage.webhook_delivery(id, now).await.unwrap().unwrap();
     assert!(sender.deliver(&hook, &delivery.payload).await.is_err());
     drop(delivery);
+    assert!(storage.webhook_delivery(id, now).await.unwrap().is_none());
+    let now = now + Duration::seconds(46);
     assert!(receiver.events.lock().unwrap().is_empty());
     let make = || {
         Engine::new(storage.clone())
@@ -194,6 +196,7 @@ async fn signed_webhook_failure_restart_replay_and_network_policy_are_real() {
         204
     );
     drop(delivery);
+    let now = now + Duration::seconds(60);
     assert_eq!(
         restarted
             .jobs()
