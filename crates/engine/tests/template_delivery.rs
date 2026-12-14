@@ -353,6 +353,32 @@ async fn delayed_actions_keep_their_template_context_and_erasure_keeps_the_lifet
 
 #[tokio::test]
 #[ignore = "requires owned PostgreSQL; use scripts/test-platform"]
+async fn text_only_templates_keep_one_source_and_no_compiled_copy() {
+    let db = owned().await;
+    let id = project(&db).await;
+    let registry = Registry::default();
+    let template = serde_json::from_value(json!({"type":"in_app","text":"Hello"})).unwrap();
+    for _ in 0..2 {
+        templates::save(&db, &registry, id, "plain", &template, false, Utc::now())
+            .await
+            .unwrap();
+    }
+    let rows = db
+        .connection()
+        .query_all_raw(sql(
+            "SELECT definition->>'text' AS body, compiled IS NULL AS uncached
+             FROM clickman_message_templates WHERE project_id=$1 AND key='plain'",
+            vec![id.into()],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].try_get::<String>("", "body").unwrap(), "Hello");
+    assert!(rows[0].try_get::<bool>("", "uncached").unwrap());
+}
+
+#[tokio::test]
+#[ignore = "requires owned PostgreSQL; use scripts/test-platform"]
 async fn template_source_is_editable_and_delivery_compiles_the_correct_version() {
     let db = owned().await;
     let id = project(&db).await;
@@ -371,23 +397,31 @@ async fn template_source_is_editable_and_delivery_compiles_the_correct_version()
             "<style>b { color: blue }</style><b onclick='x()'>{{ externalId }}</b>",
         ),
     ] {
-        let template =
-            serde_json::from_value(json!({"type":"in_app","text":"fallback","html":source}))
-                .unwrap();
+        let template = serde_json::from_value(
+            json!({"type":"in_app","text":"Hello {{ externalId }}","html":source}),
+        )
+        .unwrap();
         templates::save(&db, &registry, id, "example", &template, false, Utc::now())
             .await
             .unwrap();
         let row = db.connection().query_one_raw(sql(
-            "SELECT definition, compiled_html FROM clickman_message_templates WHERE project_id=$1 AND key='example' AND version=$2",
+            "SELECT definition, compiled FROM clickman_message_templates WHERE project_id=$1 AND key='example' AND version=$2",
             vec![id.into(),version.into()]
         )).await.unwrap().unwrap();
         assert_eq!(
             row.try_get::<Value>("", "definition").unwrap()["html"],
             source
         );
-        let compiled = row.try_get::<Option<String>>("", "compiled_html").unwrap();
+        let listed = reports::templates(&db, id).await.unwrap();
+        assert!(listed[0].get("compiled").is_none());
+        assert_eq!(listed[0]["definition"]["html"], source);
+        assert_eq!(listed[0]["version"], version);
+        let compiled = row.try_get::<Option<Value>>("", "compiled").unwrap();
         if version == 1 {
-            let html = compiled.unwrap();
+            let fields = compiled.unwrap();
+            assert_eq!(fields["compiler_version"], 1);
+            assert!(fields.get("text").is_none());
+            let html = fields["html"].as_str().unwrap();
             assert!(html.contains("red") && !html.contains("onclick"));
         } else {
             assert!(compiled.is_none());

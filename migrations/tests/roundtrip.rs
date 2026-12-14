@@ -52,6 +52,33 @@ async fn campaign_upgrade_preserves_a_pending_legacy_delivery_without_backfillin
 
 #[tokio::test]
 #[ignore = "requires owned PostgreSQL; use scripts/test-platform"]
+async fn upgrading_and_rolling_back_compiled_templates_preserves_existing_versions() {
+    let db = owned_database().await;
+    Migrator::up(&db, Some(11)).await.unwrap(); // through 014_segment_worker
+    let project = Uuid::new_v4();
+    db.execute_unprepared(&format!(
+        "INSERT INTO clickman_projects(id,slug,name,settings) VALUES('{project}','test','Test','{{}}');
+         INSERT INTO clickman_message_templates(project_id,key,version,channel,definition,created_at)
+         VALUES('{project}','welcome',1,'in_app',jsonb_build_object('type','in_app','text','Hello'),now())"
+    ))
+    .await
+    .unwrap();
+    for _ in 0..2 {
+        Migrator::up(&db, Some(1)).await.unwrap();
+        let result = db
+            .execute_unprepared(
+                "UPDATE clickman_message_templates SET compiled=jsonb_build_object('compiler_version',1)
+                 WHERE compiled IS NULL AND definition->>'text'='Hello' AND version=1",
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.rows_affected(), 1);
+        Migrator::down(&db, Some(1)).await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires owned PostgreSQL; use scripts/test-platform"]
 async fn empty_schema_can_migrate_down_and_up_repeatedly() {
     let db = owned_database().await;
     for _ in 0..2 {

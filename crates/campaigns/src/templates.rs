@@ -3,6 +3,7 @@ mod html;
 use crate::{
     actions::Registry,
     campaigns::{invalid, valid_key},
+    template_syntax::uses_liquid,
 };
 use chrono::{DateTime, Utc};
 use clickman_storage::{Result, Storage, sql};
@@ -59,6 +60,8 @@ pub enum ButtonAction {
 
 const MAX_INPUT_BYTES: usize = 32_000;
 const MAX_RENDERED_BYTES: usize = 128 * 1024;
+// Bump when preparation rules change, including the HTML sanitizer policy.
+const COMPILER_VERSION: u32 = 1;
 
 #[derive(Default)]
 struct FieldOutput {
@@ -85,7 +88,7 @@ fn render(source: &str, globals: &liquid::Object, html: bool) -> Result<String> 
     if source.len() > MAX_INPUT_BYTES {
         return Err(invalid("template is too large"));
     }
-    if !source.contains("{{") && !source.contains("{%") {
+    if !uses_liquid(source) {
         return Ok(source.to_owned());
     }
 
@@ -119,6 +122,12 @@ impl Template {
             Self::InApp { .. } => "in_app",
         }
     }
+
+    fn has_static_html(&self) -> bool {
+        let (Self::Email { html, .. } | Self::InApp { html, .. }) = self;
+        html.as_deref().is_some_and(|source| !uses_liquid(source))
+    }
+
     // Preview returns the draft in an isolated frame. Both actual delivery paths
     // run through this method. The cache belongs to this immutable version only.
     pub(crate) fn delivery(
@@ -126,13 +135,17 @@ impl Template {
         registry: &Registry,
         project: Uuid,
         variables: &Value,
-        compiled: Option<String>,
+        compiled: Option<Value>,
     ) -> Result<Value> {
         let mut data = self.render(registry, project, variables)?;
         if let Some(source) = data["html"].as_str() {
-            let body = match compiled {
-                Some(value) => value,
-                None => html::compile(source, matches!(self, Self::Email { .. }))?,
+            let cached = compiled
+                .as_ref()
+                .filter(|fields| fields["compiler_version"] == COMPILER_VERSION)
+                .and_then(|fields| fields["html"].as_str());
+            let body = match cached {
+                Some(html) if self.has_static_html() => html.to_owned(),
+                _ => html::compile(source, matches!(self, Self::Email { .. }))?,
             };
             data["html"] = if body.trim().is_empty() {
                 Value::Null
@@ -278,16 +291,27 @@ pub async fn save_version(
         }
     };
     let rendered = template.delivery(registry, project, sample, None)?;
-    // Never persist sample values. Even a single interpolation may determine
-    // a URL, a CSS selector or an attribute, so sanitize after substitution.
-    let source = definition["html"].as_str().unwrap_or_default();
+    // Keep only reusable work. Other fields can depend on the recipient even
+    // when the HTML is static. Never store the rendered sample as a whole.
     let compiled = rendered["html"]
         .as_str()
-        .filter(|_| !source.contains("{{") && !source.contains("{%"))
-        .map(str::to_owned);
+        .filter(|_| template.has_static_html())
+        .map(|html| json!({"compiler_version": COMPILER_VERSION, "html": html}));
     crate::template_context::check_template_edit(&tx, project, registry, key, template).await?;
-    tx.execute_raw(sql("INSERT INTO clickman_message_templates(project_id,key,version,channel,definition,created_at,compiled_html) VALUES($1,$2,$3,$4,$5,$6,$7)",
-        vec![project.into(),key.into(),version.into(),template.channel().into(),definition.into(),now.into(),compiled.into()])).await?;
+    tx.execute_raw(sql(
+        "INSERT INTO clickman_message_templates(project_id,key,version,channel,definition,created_at,compiled)
+         VALUES($1,$2,$3,$4,$5,$6,$7)",
+        vec![
+            project.into(),
+            key.into(),
+            version.into(),
+            template.channel().into(),
+            definition.into(),
+            now.into(),
+            compiled.into(),
+        ],
+    ))
+    .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -379,6 +403,36 @@ fn test_send_error(failure: crate::actions::Failure) -> clickman_storage::Error 
 #[cfg(test)]
 mod render_tests {
     use super::*;
+
+    #[test]
+    fn delivery_reuses_only_current_static_fields_and_keeps_personalization() {
+        let registry = Registry::default();
+        let variables = json!({"externalId":"Alice & Bob"});
+        let prepare = |html: &str, compiled: Value| {
+            let template: Template = serde_json::from_value(json!({
+                "type":"in_app", "text":"Hello {{ externalId }}", "html":html,
+            }))
+            .unwrap();
+            template
+                .delivery(&registry, Uuid::nil(), &variables, Some(compiled))
+                .unwrap()
+        };
+        let source = "<b onclick='discard()'>Original</b>";
+        let current = json!({"compiler_version":COMPILER_VERSION, "html":"<b>Prepared</b>"});
+        let message = prepare(source, current.clone());
+        assert_eq!(message["text"], "Hello Alice & Bob");
+        assert_eq!(message["html"], "<b>Prepared</b>");
+        assert_eq!(
+            prepare("<b>{{ externalId }}</b>", current)["html"],
+            "<b>Alice &amp; Bob</b>"
+        );
+        for unusable in [
+            json!({"compiler_version":0, "html":"stale"}),
+            json!({"compiler_version":COMPILER_VERSION, "unknown":"other format"}),
+        ] {
+            assert_eq!(prepare(source, unusable)["html"], "<b>Original</b>");
+        }
+    }
 
     #[test]
     fn html_and_text_compare_the_same_liquid_values() {

@@ -131,8 +131,12 @@ pub(crate) fn escaped_outputs(source: &str) -> Result<String> {
         .map_err(invalid)
 }
 
+pub(crate) fn uses_liquid(source: &str) -> bool {
+    source.contains("{{") || source.contains("{%")
+}
+
 pub(crate) fn check_variables(source: &str, globals: &liquid::Object) -> Result<()> {
-    if source.contains("{{") || source.contains("{%") {
+    if uses_liquid(source) {
         Scan::CheckVariables
             .parse(source)?
             .render_to(&mut std::io::sink(), globals)

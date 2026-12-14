@@ -138,7 +138,13 @@ Create an `in_app::Inbox` from the serving connection pool, run its `listen()` o
 
 ### HTML delivery and preview
 
-Run the template HTML migration before switching workers. The editable definition always keeps the original source. ClickMan stores prepared static content in `compiled_html` for that version. A null value means an old version, plain text or a Liquid draft. The worker prepares these bodies after applying actual recipient values. Test sends prepare the current draft without saving it. Both paths bound output size, inline local style rules without file or HTTP loaders and filter markup, URLs and inline styles. Email preserves a conservative subset of responsive rules with simple selectors and values. In-app messages use a fragment with no injected background or padding. Use plain text for the fallback.
+Run [migration 015](../migrations/015_compiled_templates.sql) before switching the API and workers. Every channel keeps its editable source in `definition`. Only changes to that source create a template version.
+
+Development databases that already applied the unreleased 015 from `5e0a479` need to roll back that one migration with the old migrator first. This drops only the preview cache. Databases on 014 upgrade directly.
+
+The optional `compiled` JSONB object holds server-prepared fields shared by all recipients of that version. For example, a message with static HTML and personalized text can store `{"compiler_version":1,"html":"<b>Welcome</b>"}`. Plain text needs no copy. HTML containing Liquid is prepared after substitution for each recipient. Preview values never enter the cache. When a field is missing or the compiler version differs, delivery prepares it from the source. Existing rows need no backfill.
+
+Test sends prepare the current draft without saving it. Both test and campaign deliveries bound output size, inline local style rules without file or HTTP loaders and filter markup, URLs and inline styles. Email preserves a conservative subset of responsive rules with simple selectors and values. In-app messages use a fragment with no injected background or padding. Use plain text for the fallback.
 
 The dashboard previews ordinary drafts immediately in an isolated frame. Liquid previews use the server with the selected trigger's sample values. JSON5 comments and trailing commas are accepted in the editor and only a JSON object is sent. Sample values do not change which variables a campaign supplies. A test send exercises final preparation in the target client.
 

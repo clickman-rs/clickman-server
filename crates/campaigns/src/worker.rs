@@ -107,8 +107,16 @@ async fn execute(
     let mut email = None;
     let mut snapshot = None;
     if let Some(key) = &job.step.template {
-        let row=storage.connection().query_one_raw(sql("SELECT version,channel,definition,compiled_html FROM clickman_message_templates WHERE project_id=$1 AND key=$2 ORDER BY version DESC LIMIT 1",
-            vec![job.project.into(),key.clone().into()])).await.map_err(|e|retry(e.into()))?.ok_or_else(||Failure::Permanent("template missing".into()))?;
+        let row = storage
+            .connection()
+            .query_one_raw(sql(
+                "SELECT version,definition,compiled FROM clickman_message_templates
+                 WHERE project_id=$1 AND key=$2 ORDER BY version DESC LIMIT 1",
+                vec![job.project.into(), key.clone().into()],
+            ))
+            .await
+            .map_err(|e| retry(e.into()))?
+            .ok_or_else(|| Failure::Permanent("template missing".into()))?;
         let template: Template =
             serde_json::from_value(row.try_get("", "definition").map_err(|e| retry(e.into()))?)
                 .map_err(|_| Failure::Permanent("template invalid".into()))?;
@@ -150,8 +158,7 @@ async fn execute(
                     registry,
                     job.project,
                     &variables,
-                    row.try_get("", "compiled_html")
-                        .map_err(|e| retry(e.into()))?,
+                    row.try_get("", "compiled").map_err(|e| retry(e.into()))?,
                 )
                 .map_err(|e| Failure::Permanent(e.to_string()))?;
             if let Some((_, route)) = &email {

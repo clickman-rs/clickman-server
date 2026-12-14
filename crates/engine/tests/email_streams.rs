@@ -184,7 +184,12 @@ async fn project_streams_route_independent_releases_and_preserve_unsubscribes_af
     }
     let start = Utc::now();
     for (key, stream) in [("offer", "onboarding"), ("service-note", "service")] {
-        let t=serde_json::from_value(json!({"type":"email","stream":stream,"from":"qa@example.test","reply_to":"reply@example.test","subject":"Test","text":"Original {{ externalId }}"})).unwrap();
+        let t = serde_json::from_value(json!({
+            "type":"email","stream":stream,"from":"qa@example.test","reply_to":"reply@example.test",
+            "subject":"Test","text":"Original {{ externalId }}",
+            "html":"<style>b { color: red }</style><b onclick='discard()'>Original</b>"
+        }))
+        .unwrap();
         templates::save(&db, &registry, project, key, &t, false, start)
             .await
             .unwrap();
@@ -224,6 +229,10 @@ async fn project_streams_route_independent_releases_and_preserve_unsubscribes_af
         assert_eq!(sent.len(), 2);
         assert_eq!(sent[0]["MessageStream"], "outbound");
         assert_eq!(sent[0]["TextBody"], "Original one");
+        for message in sent.iter() {
+            let html = message["HtmlBody"].as_str().unwrap();
+            assert!(html.contains("Original") && html.contains("red") && !html.contains("onclick"));
+        }
         assert_eq!(sent[1]["MessageStream"], "promo");
         assert!(
             sent[1]["TextBody"]
