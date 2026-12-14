@@ -16,7 +16,7 @@ Build/pack it using the commands below, copy it into the host repository, then
 install it by relative path:
 
 ```sh
-pnpm add ./vendor/clickman-dashboard-0.6.0-review.11.tgz
+pnpm add ./vendor/clickman-dashboard-0.6.0-review.12.tgz
 ```
 
 ```svelte

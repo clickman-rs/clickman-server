@@ -73,6 +73,15 @@ test('an admin tests an unsaved rich template for one project recipient', async 
   await page.getByLabel('Access token').fill(token);
   await page.getByRole('button', { name: 'Open dashboard' }).click();
   await expect(page.getByRole('button', { name: 'Modal' })).toHaveAttribute('aria-pressed', 'true');
+  const modal = page.getByRole('button', { name: 'Modal' });
+  const notification = page.getByRole('button', { name: 'Notification' });
+  const background = (element: Element) => getComputedStyle(element).backgroundColor;
+  const active = await modal.evaluate(background);
+  await expect.poll(() => notification.evaluate(background)).not.toEqual(active);
+  await notification.click();
+  await expect.poll(() => notification.evaluate(background)).toEqual(active);
+  await expect.poll(() => modal.evaluate(background)).not.toEqual(active);
+  await modal.click();
   await page.getByLabel('Plain text', { exact: true }).fill('Welcome {{ person }}');
   const preview = await holdMutation(page, 'PreviewMessageTemplate');
   try {

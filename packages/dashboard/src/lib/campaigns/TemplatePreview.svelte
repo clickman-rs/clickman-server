@@ -84,15 +84,22 @@
   </div>
   <div class="cm-buttons">
     {#if email}<div class="cm-toggle">
-        <Button size="sm" aria-pressed={!mobile} onclick={() => (mobile = false)}>Desktop</Button
-        ><Button size="sm" aria-pressed={mobile} onclick={() => (mobile = true)}>Mobile</Button>
+        <Button variant="toggle" size="sm" aria-pressed={!mobile} onclick={() => (mobile = false)}
+          >Desktop</Button
+        ><Button variant="toggle" size="sm" aria-pressed={mobile} onclick={() => (mobile = true)}
+          >Mobile</Button
+        >
       </div>{/if}
     <div class="cm-toggle">
-      <Button size="sm" aria-pressed={!asText} onclick={() => (asText = false)}
+      <Button variant="toggle" size="sm" aria-pressed={!asText} onclick={() => (asText = false)}
         >{email ? 'HTML' : 'In app'}</Button
       >
-      <Button size="sm" disabled={!hasHtml} aria-pressed={asText} onclick={() => (asText = true)}
-        >Plain text</Button
+      <Button
+        variant="toggle"
+        size="sm"
+        disabled={!hasHtml}
+        aria-pressed={asText}
+        onclick={() => (asText = true)}>Plain text</Button
       >
     </div>
   </div>

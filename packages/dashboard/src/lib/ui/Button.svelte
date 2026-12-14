@@ -9,11 +9,13 @@
     ...rest
   }: HTMLButtonAttributes & {
     children?: Snippet;
-    variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'danger-ghost';
+    variant?: 'primary' | 'toggle' | 'secondary' | 'ghost' | 'danger' | 'danger-ghost';
     size?: 'sm' | 'md';
   } = $props();
   const variants = {
     primary: 'cm:bg-brand cm:text-white cm:hover:bg-brand/90',
+    toggle:
+      'cm:text-muted cm:hover:text-ink cm:aria-pressed:bg-white cm:aria-pressed:text-ink cm:aria-pressed:shadow-sm',
     secondary: 'cm:border cm:border-line cm:bg-white cm:text-ink cm:shadow-xs cm:hover:bg-canvas',
     ghost: 'cm:text-muted cm:hover:bg-brand-light cm:hover:text-brand',
     danger: 'cm:border cm:border-red-200 cm:bg-white cm:text-red-700 cm:hover:bg-red-50',

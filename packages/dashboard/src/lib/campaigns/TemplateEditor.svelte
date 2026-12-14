@@ -188,6 +188,7 @@
           <div class="cm-toggle" role="group" aria-label="Presentation">
             {#each ['modal', 'notification'] as mode}
               <Button
+                variant="toggle"
                 size="sm"
                 aria-pressed={(draft.presentation ?? 'notification') === mode}
                 onclick={() => (draft.presentation = mode === 'modal' ? 'modal' : 'notification')}

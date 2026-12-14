@@ -1,6 +1,6 @@
 {
   "name": "@clickman/dashboard",
-  "version": "0.6.0-review.11",
+  "version": "0.6.0-review.12",
   "type": "module",
   "license": "MIT",
   "publishConfig": {

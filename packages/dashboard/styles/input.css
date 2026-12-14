@@ -663,18 +663,6 @@
   background: var(--cm-color-canvas);
   border-radius: 0.55rem;
 }
-.clickman .cm-toggle button[aria-pressed] {
-  background: transparent;
-  color: var(--cm-color-muted);
-  height: 1.875rem;
-  font-size: 0.8rem;
-}
-.clickman .cm-toggle button[aria-pressed='true'] {
-  background: white;
-  color: var(--cm-color-ink);
-  box-shadow: 0 1px 3px #14202d26;
-  border-radius: 0.4rem;
-}
 .clickman .cm-toggle button:disabled {
   cursor: default;
 }
