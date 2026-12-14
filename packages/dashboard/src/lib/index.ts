@@ -6,6 +6,7 @@ export {
   type ClickmanSection,
   type ClickmanRoute,
   type ClickmanWorkspaceProps,
+  type InAppPreviewProps,
   type WebhookCreator,
   type DestinationCreator,
 } from './types';

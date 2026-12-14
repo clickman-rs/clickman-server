@@ -497,6 +497,7 @@
         {projectId}
         {workspace}
         channel={templateChannel}
+        trigger={current.trigger === 'entry' ? draft.entry_trigger : current.trigger}
         bind:busy={modalBusy}
         onsaved={created}
         oncancel={() => (modal = null)}

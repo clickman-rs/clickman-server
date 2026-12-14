@@ -72,25 +72,39 @@ test('an admin tests an unsaved rich template for one project recipient', async 
   await page.goto('projects/' + id + '/templates/new');
   await page.getByLabel('Access token').fill(token);
   await page.getByRole('button', { name: 'Open dashboard' }).click();
-  await expect(page.getByLabel('Presentation')).toHaveValue('modal');
+  await expect(page.getByRole('button', { name: 'Modal' })).toHaveAttribute('aria-pressed', 'true');
   await page.getByLabel('Plain text', { exact: true }).fill('Welcome {{ person }}');
-  await page.getByText('HTML version', { exact: true }).click();
-  await page.getByLabel('HTML (optional)').fill('<strong>Rich {{ person }}</strong>');
-  await page.getByText('Liquid variables', { exact: true }).click();
-  await page.getByLabel('Preview variables').fill('{"person":"Sam & Alex"}');
   const preview = await holdMutation(page, 'PreviewMessageTemplate');
   try {
-    await page.getByRole('button', { name: 'Preview message' }).click();
+    await page.getByLabel('HTML (optional)').fill('<strong>Rich {{ person }}</strong>');
+    await page.getByText('Liquid variables', { exact: true }).click();
+    await page.getByLabel('Preview variables').fill("{person:'Old',}");
     await preview.submitted;
-    await expect(page.getByLabel('Preview variables')).toBeDisabled({ timeout: 1500 });
+    await expect(page.getByLabel('Preview variables')).toBeEnabled();
+    await page.getByLabel('Preview variables').fill("{// Sample\nperson:'Sam & Alex',}");
+    await page.getByLabel('Plain text', { exact: true }).fill('Static draft');
+    await page.getByLabel('HTML (optional)').fill('<b>New draft</b>');
+    await expect(page.frameLocator('iframe').locator('b')).toHaveText('New draft');
   } finally {
     await preview.release();
   }
+  await expect(page.frameLocator('iframe').locator('b')).toHaveText('New draft');
+  await page.getByLabel('Plain text', { exact: true }).fill('Welcome {{ person }}');
+  await page.getByLabel('HTML (optional)').fill('<strong>Rich {{ person }}</strong>');
   await expect(
     page.frameLocator('iframe[title="HTML in-app preview"]').locator('strong'),
   ).toHaveText('Rich Sam & Alex');
+  await page.getByLabel('Preview variables').fill('{');
+  await expect(page.getByRole('alert')).toContainText('last valid');
+  await expect(page.frameLocator('iframe').locator('strong')).toHaveText('Rich Sam & Alex');
+  await page.getByLabel('Preview variables').fill("{person:'Sam & Alex',}");
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  const openTest = () => page.getByRole('button', { name: 'Send test', exact: true }).click();
+  const submitTest = () =>
+    page.getByRole('dialog').getByRole('button', { name: 'Send test', exact: true }).click();
+  await openTest();
   await page.getByLabel('Test recipient email').fill('missing@example.test');
-  await page.getByRole('button', { name: 'Send test' }).click();
+  await submitTest();
   await expect(page.getByRole('alert')).toContainText('no account');
   await page.getByLabel('Test recipient email').fill(email.toUpperCase());
   await page.getByLabel('Test recipient email').press('Enter');
@@ -109,17 +123,20 @@ test('an admin tests an unsaved rich template for one project recipient', async 
   });
   await page.goto('projects/' + id + '/templates/new');
   await page.reload();
+  await openTest();
   await expect(page.getByLabel('Test recipient email')).toHaveValue(email.toUpperCase());
   await page.goto('projects/' + other + '/templates/new');
+  await openTest();
   await expect(page.getByLabel('Test recipient email')).toHaveValue('');
   await page.goto('projects/' + id + '/templates/new');
   await page.getByLabel('Plain text', { exact: true }).fill('A delayed confirmation');
+  await openTest();
   await page.getByLabel('Test recipient email').fill(email);
   const send = await holdMutation(page, 'SendTestMessageTemplate');
   try {
-    await page.getByRole('button', { name: 'Send test' }).click();
+    await submitTest();
     await send.submitted;
-    await page.getByLabel('Project', { exact: true }).selectOption(other);
+    await page.getByLabel('Project', { exact: true }).selectOption(other, { force: true });
     await expect(page).toHaveURL(new RegExp('/projects/' + other + '/templates$'));
   } finally {
     await send.release();
@@ -164,4 +181,51 @@ test('saving a previous project cannot close the next template draft', async ({
   await page.waitForLoadState('networkidle');
   await expect(page).toHaveURL(new RegExp('/projects/' + second + '/templates/new$'));
   await expect(page.getByLabel('Template key')).toHaveValue('second-draft');
+});
+
+test('live preview switches modes, uses the trigger catalog and reopens the exact HTML', async ({
+  page,
+  request,
+}) => {
+  const id = await createProject(request);
+  await page.goto('projects/' + id + '/templates/new');
+  await page.getByLabel('Access token').fill(process.env.CLICKMAN_TEST_ADMIN_TOKEN!);
+  await page.getByRole('button', { name: 'Open dashboard' }).click();
+  await page.getByLabel('Template key').fill('welcome');
+  const text = page.getByLabel('Plain text', { exact: true });
+  const code = page.getByLabel('HTML (optional)');
+  await text.fill('A & B');
+  await page.getByRole('button', { name: 'Create from text' }).click();
+  await expect(code).toHaveValue('<p>A &amp; B</p>');
+  await expect(page.frameLocator('iframe').locator('p')).toHaveText('A & B');
+  await page.getByRole('button', { name: 'Notification' }).click();
+  await expect(page.locator('.cm-preview-stage')).toHaveClass(/notice/);
+  await page.getByLabel('Sample trigger').selectOption('segment');
+  await page.getByText('Available variables', { exact: false }).first().click();
+  await page.getByLabel('Search variables').fill('segment.name');
+  await code.focus();
+  await code.press('End');
+  await page.locator('.cm-variable').first().click();
+  await expect(code).toHaveValue(/{{ segment.name }}/);
+  await expect(page.frameLocator('iframe').locator('body')).toContainText('Segment');
+  const source = '<style>p{color:blue}</style><p>Exact source</p>';
+  await code.fill(source);
+  await page.getByRole('button', { name: 'Save template' }).click();
+  await page.getByRole('button', { name: 'welcome', exact: true }).click();
+  await expect(code).toHaveValue(source);
+  await expect(page.getByLabel('Template key')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Refresh reports' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('button', { name: '+ Create template' }).click();
+  await page.getByRole('combobox', { name: 'Channel', exact: true }).selectOption('email');
+  await text.fill('Fallback');
+  await code.fill('<b>Preview</b>');
+  await page.getByRole('button', { name: 'Mobile' }).click();
+  await expect(page.locator('.cm-email-card')).toHaveClass(/mobile/);
+  await page.getByRole('button', { name: 'Plain text', exact: true }).click();
+  await expect(page.locator('.cm-message-text')).toHaveText('Fallback');
+  await page.setViewportSize({ width: 390, height: 830 });
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+  ).toBeTruthy();
 });

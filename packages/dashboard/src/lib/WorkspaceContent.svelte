@@ -170,6 +170,9 @@
   async function refreshCompleted() {
     await Promise.all([reloadAnalytics(), segmentScreen?.reload()]);
   }
+  const editingTemplate = $derived(
+    route.section === 'templates' && !!route.editor && current?.canAdmin,
+  );
 </script>
 
 {#if projectsQuery.error}<div role="alert" class="cm-error cm:mb-4">
@@ -196,14 +199,16 @@
       {#if !route.projectId}<option value="" disabled>Choose a project</option>{/if}
       {#each projects as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
     </select>
-    {#if canCreate}<Button
+    {#if canCreate && !editingTemplate}<Button
         variant="ghost"
         size="sm"
         disabled={creating}
         aria-expanded={adding}
         onclick={() => (adding = !adding)}>+ New project</Button
       >{/if}
-    {#if route.projectId}<div class="cm:ml-auto cm:flex cm:items-center cm:gap-3">
+    {#if route.projectId && !editingTemplate}<div
+        class="cm:ml-auto cm:flex cm:items-center cm:gap-3"
+      >
         {#if current?.canAdmin}{#key route.projectId}<RefreshReports
               projectId={route.projectId}
               {reportTime}
@@ -227,19 +232,19 @@
 {/if}
 
 {#if route.projectId}
-  <nav aria-label="Analytics sections" class="cm-tabs cm:mb-5">
-    {#each sections as section (section)}
-      <button
-        type="button"
-        class="cm-tab"
-        class:active={route.section === section}
-        aria-current={route.section === section ? 'page' : undefined}
-        onclick={() => {
-          void navigate({ projectId: route.projectId, section });
-        }}>{sectionNames[section]}</button
-      >
-    {/each}
-  </nav>
+  {#if !editingTemplate}<nav aria-label="Analytics sections" class="cm-tabs cm:mb-5">
+      {#each sections as section (section)}
+        <button
+          type="button"
+          class="cm-tab"
+          class:active={route.section === section}
+          aria-current={route.section === section ? 'page' : undefined}
+          onclick={() => {
+            void navigate({ projectId: route.projectId, section });
+          }}>{sectionNames[section]}</button
+        >
+      {/each}
+    </nav>{/if}
   {#if analytics.error}<div role="alert" class="cm-error cm:mb-4">
       {errorMessage(analytics.error)}
     </div>{/if}

@@ -121,7 +121,6 @@ test('a standalone operator limits signed webhook deliveries to two permanent me
     await page.getByRole('button', { name: '+ Create template' }).click();
     await dialog.getByLabel('Template key').fill('notice');
     await dialog.getByLabel('Plain text').fill('Hello {{ externalId }}');
-    await dialog.getByRole('button', { name: 'Preview message' }).click();
     await expect(dialog.locator('.cm-message-text')).toContainText('Hello ');
     await dialog.getByRole('button', { name: 'Save template' }).click();
     await expect(dialog).toHaveCount(0);

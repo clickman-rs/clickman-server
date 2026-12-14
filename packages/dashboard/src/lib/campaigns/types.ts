@@ -84,6 +84,7 @@ export interface Workspace {
   actions: Action[];
   host_events: Record<string, string>;
   sample: Settings;
+  segment_samples?: Partial<Record<Template['type'], Settings>>;
   samples?: Partial<Record<Template['type'], Settings>>;
   campaigns: Campaign[];
   templates: { key: string; version: number; definition: Template }[];

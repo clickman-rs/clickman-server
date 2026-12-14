@@ -348,8 +348,7 @@
   color: var(--cm-color-brand);
   background: var(--cm-color-brand-light);
 }
-.clickman .cm-workflow,
-.clickman .cm-editor-columns {
+.clickman .cm-workflow {
   display: grid;
   grid-template-columns: minmax(16rem, 0.9fr) minmax(20rem, 1.1fr);
   align-items: start;
@@ -535,14 +534,6 @@
 .clickman .cm-pick-option.chosen {
   background: var(--cm-color-brand-light);
 }
-.clickman .cm-message {
-  border: 1px solid var(--cm-color-line);
-  border-radius: 0.6rem;
-  background: var(--cm-color-canvas);
-  padding: 1rem;
-  display: grid;
-  gap: 0.65rem;
-}
 .clickman .cm-message-text,
 .clickman pre {
   white-space: pre-wrap;
@@ -576,8 +567,7 @@
   display: none !important;
 }
 @media (max-width: 760px) {
-  .clickman .cm-workflow,
-  .clickman .cm-editor-columns {
+  .clickman .cm-workflow {
     grid-template-columns: minmax(0, 1fr);
   }
   .clickman .cm-track {
@@ -601,19 +591,289 @@
   }
 }
 
-.clickman .cm-mail-frame {
-  display: block;
-  width: 100%;
-  min-height: 15rem;
-  border: 1px solid var(--cm-color-line);
-  background: white;
-  border-radius: 0.4rem;
-}
-
 @media (max-width: 760px) {
   .clickman .cm-tabs {
     flex-wrap: wrap;
     column-gap: 0.6rem;
     row-gap: 0.125rem;
+  }
+}
+.clickman .cm-template {
+  container-type: inline-size;
+}
+.clickman .cm-template > .cm-titlebar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: 0.75rem 0 1rem;
+  margin-bottom: 1.5rem;
+  background: white;
+  border-bottom: 1px solid var(--cm-color-line);
+}
+.clickman .cm-template-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 43fr) minmax(0, 57fr);
+  gap: clamp(1.5rem, 4cqw, 4rem);
+  align-items: start;
+}
+.clickman .cm-template-grid h2 {
+  font-size: 1.05rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.clickman .cm-template-grid fieldset {
+  gap: 1.25rem;
+}
+.clickman .cm-template-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.clickman .cm-template-preview {
+  position: sticky;
+  top: 5.5rem;
+  gap: 0.85rem;
+}
+.clickman .cm-template-preview:has(details[open]) {
+  position: static;
+}
+.clickman .cm-live {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+  font-size: 0.78rem;
+  color: var(--cm-color-muted);
+}
+.clickman .cm-live::before {
+  content: '';
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: #2f965f;
+}
+.clickman .cm-live.pending::before {
+  background: #c48a31;
+}
+.clickman .cm-toggle {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--cm-color-canvas);
+  border-radius: 0.55rem;
+}
+.clickman .cm-toggle button[aria-pressed] {
+  background: transparent;
+  color: var(--cm-color-muted);
+  height: 1.875rem;
+  font-size: 0.8rem;
+}
+.clickman .cm-toggle button[aria-pressed='true'] {
+  background: white;
+  color: var(--cm-color-ink);
+  box-shadow: 0 1px 3px #14202d26;
+  border-radius: 0.4rem;
+}
+.clickman .cm-toggle button:disabled {
+  cursor: default;
+}
+.clickman .cm-template .cm-html-field {
+  display: grid;
+  gap: 0.4rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  min-width: 0;
+}
+.clickman .cm-html-field .cm-resource-link {
+  color: var(--cm-color-brand);
+}
+.clickman .cm-template .cm-note {
+  font-size: 0.79rem;
+  font-weight: 400;
+}
+.clickman .cm-context {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  color: var(--cm-color-muted);
+}
+.clickman .cm-context select {
+  width: auto;
+  max-width: 60%;
+  height: 2rem;
+  font-size: 0.8rem;
+}
+.clickman .cm-preview-stage,
+.clickman .cm-email-stage {
+  min-width: 0;
+  height: clamp(23rem, 52vh, 36rem);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  place-items: center;
+  background: var(--cm-color-canvas);
+  border: 1px solid var(--cm-color-line);
+  border-radius: 0.75rem;
+  padding: 1.25rem;
+}
+.clickman .cm-preview-stage.notice {
+  place-items: start end;
+}
+.clickman .cm-preview-stage.notice .cm-preview-card {
+  width: min(100%, 21rem);
+}
+.clickman .cm-preview-card,
+.clickman .cm-email-card {
+  width: min(100%, 32rem);
+  max-height: 100%;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  background: white;
+  border: 1px solid var(--cm-color-line);
+  box-shadow: 0 8px 26px #21243312;
+  border-radius: 0.7rem;
+  padding: 1.4rem;
+}
+.clickman .cm-preview-card strong,
+.clickman .cm-email-card strong {
+  font-size: 1.1rem;
+}
+.clickman .cm-preview-card b {
+  color: var(--cm-color-brand);
+}
+.clickman .cm-email-card {
+  width: 100%;
+  gap: 0.65rem;
+  padding: 1rem;
+}
+.clickman .cm-email-card.mobile {
+  width: min(100%, 375px);
+}
+.clickman .cm-template-frame {
+  width: 100%;
+  background: transparent;
+  border: 0;
+  display: block;
+  height: 240px;
+}
+.clickman .cm-email-card .cm-template-frame {
+  height: clamp(13rem, 34vh, 26rem);
+  background: white;
+}
+.clickman .cm-variable-list {
+  max-height: 18rem;
+  overflow: auto;
+  margin-top: 0.6rem;
+}
+.clickman .cm-variable-list .cm-template-row {
+  flex-wrap: nowrap;
+  border-top: 1px solid var(--cm-color-line);
+}
+.clickman .cm-variable {
+  display: grid;
+  gap: 0.18rem;
+  text-align: left;
+  flex: 1;
+  min-width: 0;
+  padding: 0.65rem 0.25rem;
+}
+.clickman .cm-variable:hover code {
+  text-decoration: underline;
+}
+.clickman .cm-variable code {
+  color: var(--cm-color-brand);
+  font-size: 0.82rem;
+}
+.clickman .cm-warning {
+  color: #905800;
+}
+.clickman .cm-editor-dialog:has(> .cm-dialog-body > .cm-send) {
+  width: min(26rem, calc(100% - 2rem));
+  height: auto;
+  border-radius: 0.85rem;
+}
+.clickman .cm-editor-dialog:has(> .cm-dialog-body > .cm-template) {
+  width: min(78rem, calc(100% - 2rem));
+}
+.clickman .cm-code {
+  position: relative;
+  min-width: 0;
+  isolation: isolate;
+}
+.clickman .cm-code :is(pre, textarea) {
+  display: block;
+  margin: 0;
+  width: 100%;
+  font:
+    400 0.83rem/1.52 ui-monospace,
+    'SF Mono',
+    Menlo,
+    Consolas,
+    monospace;
+  letter-spacing: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  tab-size: 2;
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid transparent;
+}
+.clickman .cm-code pre {
+  position: absolute;
+  inset: 0;
+  background: var(--cm-color-canvas);
+  overflow: hidden;
+  pointer-events: none;
+}
+.clickman .cm-code textarea {
+  position: relative;
+  background: transparent;
+  border-color: var(--cm-color-line);
+  color: transparent;
+  caret-color: var(--cm-color-ink);
+  resize: vertical;
+}
+.clickman .cm-code textarea::selection {
+  background: #90aff970;
+  color: transparent;
+}
+.clickman .cm-code :is(.hljs-name, .hljs-attr, .hljs-keyword, .hljs-literal) {
+  color: #7752ac;
+}
+.clickman .cm-code :is(.hljs-string, .hljs-number) {
+  color: #126758;
+}
+.clickman .cm-code .hljs-comment {
+  color: #697888;
+}
+@media (forced-colors: active) {
+  .clickman .cm-code pre {
+    display: none;
+  }
+  .clickman .cm-code textarea {
+    color: CanvasText;
+  }
+}
+@container (max-width: 48rem) {
+  .clickman .cm-template-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .clickman .cm-template-preview,
+  .clickman .cm-template > .cm-titlebar {
+    position: static;
+  }
+}
+@container (max-width: 29rem) {
+  .clickman .cm-template-grid .cm-field-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .clickman .cm-preview-stage,
+  .clickman .cm-email-stage {
+    padding: 0.6rem;
   }
 }

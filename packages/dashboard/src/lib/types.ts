@@ -1,3 +1,4 @@
+import type { Component, Snippet } from 'svelte';
 import type { CachebayInstance } from 'cachebay';
 
 export const clickmanSections = [
@@ -37,7 +38,16 @@ export interface ClickmanRoute {
   section: ClickmanSection;
 }
 
+export interface InAppPreviewProps {
+  title?: string;
+  presentation: 'modal' | 'notification';
+  button?: { label: string; action: string };
+  html: boolean;
+  body: Snippet<[theme?: 'light' | 'dark']>;
+}
+
 export interface ClickmanWorkspaceProps {
+  inAppPreview?: Component<InAppPreviewProps>;
   client: CachebayInstance;
   route: ClickmanRoute;
   onnavigate: (route: ClickmanRoute) => void | Promise<void>;

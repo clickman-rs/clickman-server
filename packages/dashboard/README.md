@@ -16,7 +16,7 @@ Build/pack it using the commands below, copy it into the host repository, then
 install it by relative path:
 
 ```sh
-pnpm add ./vendor/clickman-dashboard-0.6.0-review.7.tgz
+pnpm add ./vendor/clickman-dashboard-0.6.0-review.11.tgz
 ```
 
 ```svelte
@@ -101,6 +101,10 @@ workspace, with matching server `ProjectPolicy`. Optional `createWebhook` and
 save their project-scoped references atomically. Standalone mode instead uses
 operator environment references. The browser agent is part of the SaaS host,
 not a dependency of the shared workspace.
+
+## In-app preview
+
+Pass an optional Svelte component as `inAppPreview` on `ClickmanWorkspace`. Its exported `InAppPreviewProps` include the title, presentation, button, an HTML flag and a `body` snippet. Render the snippet with `{@render body()}` or `{@render body('dark')}` inside the application's preview frame. The dashboard keeps control of the sandbox, sample data, fallback and escaping. With the prop omitted, the standalone workspace uses a neutral frame. Email preview is independent of this setting.
 
 ## Styles
 

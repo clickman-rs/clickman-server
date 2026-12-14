@@ -4,18 +4,22 @@
   import {
     SaveMessageTemplateDocument,
     SendTestMessageTemplateDocument,
-    PreviewMessageTemplateDocument,
-    type PreviewMessageTemplateMutation,
   } from '../graphql/generated';
   import { dataOrThrow } from '../graphql/errors';
   import Button from '../ui/Button.svelte';
+  import EditorDialog from '../ui/EditorDialog.svelte';
   import { createAction } from '../ui/action.svelte';
   import type { Template, Workspace } from './types';
+  import { variables, sampleFor, templateTriggers, fromText, fields } from './template';
+  import CodeField from './CodeField.svelte';
+  import TemplatePreview from './TemplatePreview.svelte';
+  import Variables from './Variables.svelte';
   let {
     projectId,
     workspace,
     initial,
     channel,
+    trigger,
     onsaved,
     oncancel,
     busy = $bindable(false),
@@ -24,6 +28,7 @@
     workspace: Workspace;
     initial?: Workspace['templates'][number];
     channel?: Template['type'];
+    trigger?: string;
     onsaved: (key: string) => Promise<void>;
     oncancel: () => void;
     busy?: boolean;
@@ -38,18 +43,69 @@
           : { type: 'in_app', presentation: 'modal', text: '' },
     ),
   );
-  function sampleFor(type: Template['type']) {
-    return JSON.stringify(workspace.samples?.[type] ?? workspace.sample, null, 2);
+  const triggers = $derived(
+    trigger !== undefined ? [trigger] : templateTriggers(workspace, initial?.key),
+  );
+  let segmentExample = $state(false);
+  const segment = $derived(
+    triggers.length ? triggers.every((t) => t.startsWith('segment:')) : segmentExample,
+  );
+  const available = $derived(sampleFor(workspace, draft.type, segment));
+  const example = $derived(JSON.stringify(available, null, 2));
+  let sample = $state(untrack(() => example));
+  let asText = $state(false);
+  let target: HTMLInputElement | HTMLTextAreaElement | undefined;
+  let plain: HTMLTextAreaElement;
+  const focus = (el: typeof target) => (target = el);
+  function insert(text: string) {
+    const field = target?.isConnected ? target : plain;
+    field.setRangeText(
+      text,
+      field.selectionStart ?? field.value.length,
+      field.selectionEnd ?? field.value.length,
+      'end',
+    );
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.focus();
   }
-  let sample = $state(untrack(() => sampleFor(draft.type)));
-  let preview = $state<Template | null>(null);
-  let format = $state<'html' | 'text'>('html');
-  // Render operator HTML in an opaque, network-isolated frame. Mail links stay inert in the editor.
-  const previewHeader = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><style>body{font:14px/1.5 system-ui;margin:12px;color:#172324;overflow-wrap:anywhere}a{pointer-events:none}</style>`;
-
+  const warning = $derived.by(() => {
+    if (!triggers.length) return '';
+    const names = new Set(fields(available).map((f) => f.name));
+    const missing = new Set<string>();
+    for (const value of [draft.title, draft.subject, draft.text, draft.html, draft.button?.label]) {
+      if (!value) continue;
+      for (const match of value.matchAll(/{{-?\s*([\w.]+)\s*(?:\||-?}})/g))
+        if (!names.has(match[1]) && !/^(?:true|false|nil|null|\d+)$/.test(match[1]))
+          missing.add(match[1]);
+    }
+    return missing.size ? 'Unavailable for this trigger: ' + [...missing].join(', ') : '';
+  });
+  function switchChannel(type: Template['type']) {
+    const defaults = sample === example;
+    const { text, html } = draft;
+    draft =
+      type === 'email'
+        ? { type, from: '', reply_to: '', subject: '', text, html }
+        : { type, presentation: 'modal', text, html };
+    asText = false;
+    if (defaults) sample = example;
+  }
+  function buttonAction(value: string) {
+    draft.button = value
+      ? {
+          action: value,
+          label:
+            draft.button?.label ?? (value === 'open_project' ? 'Open project' : 'Open handbook'),
+        }
+      : undefined;
+  }
+  const action = createAction((v) => (busy = v));
+  const save = createMutation({ query: SaveMessageTemplateDocument });
   const test = createMutation({ query: SendTestMessageTemplateDocument });
-  let email = $state('');
-  let status = $state('');
+  const send = createAction((v) => (busy = v));
+  let testing = $state(false),
+    email = $state(''),
+    status = $state('');
   $effect(() => {
     const storageKey = 'clickman:test-recipient:' + projectId;
     try {
@@ -59,45 +115,29 @@
     }
     status = '';
   });
-  function clearPreview() {
-    preview = null;
-    status = '';
-  }
-  function variables() {
-    const data = JSON.parse(sample);
-    if (!data || typeof data !== 'object' || Array.isArray(data))
-      throw Error('Liquid variables must be a JSON object.');
-    return data;
-  }
-  function sendTest() {
-    return action.run(async () => {
+  function sendTest(e: SubmitEvent) {
+    e.preventDefault();
+    return send.run(async () => {
       status = '';
-      const destinationProject = projectId;
-      const definition = $state.snapshot(draft);
-      const address = email.trim();
+      const id = projectId,
+        address = email.trim();
       if (!address) throw Error('Enter a test email address.');
+      const definition = $state.snapshot(draft);
       dataOrThrow(
-        await test.execute({
-          id: destinationProject,
-          definition,
-          email: address,
-          variables: variables(),
-        }),
+        await test.execute({ id, definition, email: address, variables: variables(sample) }),
       );
       status =
         definition.type === 'email'
           ? 'Email accepted by the provider.'
           : 'In-app message queued for this account.';
       try {
-        localStorage.setItem('clickman:test-recipient:' + destinationProject, address);
+        localStorage.setItem('clickman:test-recipient:' + id, address);
       } catch {
-        /* Sending also works with browser storage disabled. */
+        /* Storage is optional. */
       }
+      testing = false;
     });
   }
-  const action = createAction((value) => (busy = value));
-  const save = createMutation({ query: SaveMessageTemplateDocument });
-  const render = createMutation({ query: PreviewMessageTemplateDocument });
   function submit(e: SubmitEvent) {
     e.preventDefault();
     return action.run(async () => {
@@ -108,195 +148,214 @@
           id: projectId,
           key,
           definition: $state.snapshot(draft),
-          variables: variables(),
+          variables: variables(sample),
         }),
       );
       await onsaved(key);
     });
   }
-  function showPreview() {
-    return action.run(async () => {
-      preview = dataOrThrow<PreviewMessageTemplateMutation>(
-        await render.execute({
-          id: projectId,
-          definition: $state.snapshot(draft),
-          variables: variables(),
-        }),
-      ).previewMessageTemplate as Template;
-    });
-  }
 </script>
 
-<form onsubmit={submit} class="cm-document">
-  <div class="cm-titlebar">
-    <div>
+<form onsubmit={submit} class="cm-template" oninput={() => (status = '')}>
+  <header class="cm-titlebar">
+    <div class="cm-buttons">
       <h1>{initial ? initial.key : 'New template'}</h1>
-      {#if initial}<p class="cm-note">Version {initial.version}</p>{/if}
+      {#if channel || initial}<span class="cm-state"
+          >{draft.type === 'email' ? 'Email' : 'In-app'}</span
+        >{/if}
+      {#if initial}<span class="cm-note">Version {initial.version}</span>{/if}
     </div>
     <div class="cm-buttons">
-      <Button variant="secondary" disabled={action.busy} onclick={oncancel}>Cancel</Button><Button
-        type="submit"
-        disabled={action.busy}>Save template</Button
+      <Button variant="ghost" disabled={busy} onclick={oncancel}>Cancel</Button>
+      <Button
+        variant="secondary"
+        disabled={busy}
+        onclick={() => {
+          testing = true;
+          status = '';
+        }}>Send test</Button
       >
+      <Button type="submit" disabled={busy}>Save template</Button>
     </div>
-  </div>
+  </header>
   {#if action.error}<p role="alert" class="cm-error">{action.error}</p>{/if}
-  <div class="cm-editor-columns">
-    <section class="cm-surface">
-      <header class="cm-panel-head"><h2>Message</h2></header>
-      <fieldset disabled={action.busy} class="cm-panel-body cm-fields" oninput={clearPreview}>
-        <div class="cm-field-pair">
+  {#if status}<p role="status" class="cm-note">{status}</p>{/if}
+  <div class="cm-template-grid">
+    <fieldset class="cm-fields" disabled={busy}>
+      <div class="cm-template-row">
+        <h2>Message</h2>
+        {#if draft.type === 'in_app'}
+          <div class="cm-toggle" role="group" aria-label="Presentation">
+            {#each ['modal', 'notification'] as mode}
+              <Button
+                size="sm"
+                aria-pressed={(draft.presentation ?? 'notification') === mode}
+                onclick={() => (draft.presentation = mode === 'modal' ? 'modal' : 'notification')}
+                >{mode === 'modal' ? 'Modal' : 'Notification'}</Button
+              >
+            {/each}
+          </div>
+        {/if}
+      </div>
+      {#if !initial}<div class:cm-field-pair={!channel}>
           <label
             >Template key<input
               bind:value={key}
               required
-              disabled={!!initial}
               maxlength="100"
               pattern="[a-zA-Z0-9_.\-]+"
             /></label
           >
-          <label
-            >Channel<select
-              value={draft.type}
-              disabled={!!channel || !!initial}
-              onchange={(e) => {
-                const useDefaultSample = sample === sampleFor(draft.type);
-                draft =
-                  e.currentTarget.value === 'email'
-                    ? { type: 'email', from: '', reply_to: '', subject: '', text: draft.text }
-                    : { type: 'in_app', presentation: 'modal', text: draft.text };
-                if (useDefaultSample) sample = sampleFor(draft.type);
-                preview = null;
-              }}
-            >
-              <option value="in_app">In-app</option><option value="email">Email</option>
-            </select></label
-          >
+          {#if !channel}<label
+              >Channel<select
+                value={draft.type}
+                onchange={(e) => switchChannel(e.currentTarget.value as Template['type'])}
+              >
+                <option value="in_app">In-app</option><option value="email">Email</option>
+              </select></label
+            >{/if}
+        </div>{/if}
+      {#if draft.type === 'email'}
+        <label
+          >Email stream<select bind:value={draft.stream} required>
+            <option value={undefined}>Choose a project stream</option>
+            {#each workspace.email?.streams ?? [] as s}<option value={s.key}>{s.name}</option
+              >{/each}
+          </select></label
+        >
+        <div class="cm-field-pair">
+          <label>From<input type="email" required bind:value={draft.from} /></label>
+          <label>Reply-To<input type="email" required bind:value={draft.reply_to} /></label>
         </div>
-        {#if draft.type === 'email'}
+        <label
+          >Subject<input
+            required
+            bind:value={draft.subject}
+            onfocus={(e) => focus(e.currentTarget)}
+          /></label
+        >
+      {:else}
+        <label
+          >Title (optional)<input
+            bind:value={draft.title}
+            onfocus={(e) => focus(e.currentTarget)}
+          /></label
+        >
+      {/if}
+      <label
+        ><span
+          >Plain text <span class="cm-note"
+            >{draft.html?.trim() ? 'Required fallback' : 'Required'}</span
+          ></span
+        >
+        <textarea
+          aria-label="Plain text"
+          rows="5"
+          required
+          bind:this={plain}
+          bind:value={draft.text}
+          oninput={() => (asText = !!draft.html?.trim())}
+          onfocus={(e) => focus(e.currentTarget)}></textarea>
+      </label>
+      <div class="cm-html-field">
+        <div class="cm-template-row">
+          <span>HTML <span class="cm-note">Optional</span></span>
+          {#if !draft.html?.trim() && draft.text.trim()}<button
+              type="button"
+              class="cm-resource-link"
+              onclick={() => {
+                draft.html = fromText(draft.text);
+                asText = false;
+              }}>Create from text</button
+            >{/if}
+        </div>
+        <CodeField
+          label="HTML (optional)"
+          language="html"
+          bind:value={draft.html}
+          placeholder="<p>Your message here</p>"
+          onfocus={focus}
+          onedit={() => (asText = false)}
+        />
+        <p class="cm-note">
+          {draft.type === 'email'
+            ? 'Plain text is available to email clients that do not display HTML.'
+            : 'The app uses HTML first. Plain text is the fallback and supports screen readers.'}
+        </p>
+      </div>
+      {#if draft.type === 'in_app'}
+        <div class:cm-field-pair={!!draft.button}>
           <label
-            >Email stream<select bind:value={draft.stream} required>
-              <option value={undefined}>Choose a project stream</option>
-              {#each workspace.email?.streams ?? [] as stream}<option value={stream.key}
-                  >{stream.name} · {stream.class}</option
-                >{/each}
-            </select></label
-          >
-          <div class="cm-field-pair">
-            <label>From<input type="email" required bind:value={draft.from} /></label>
-            <label>Reply-To<input type="email" required bind:value={draft.reply_to} /></label>
-          </div>
-          <label>Subject<input required bind:value={draft.subject} /></label>
-        {:else}
-          <label
-            >Presentation<select
-              value={draft.presentation ?? 'notification'}
-              onchange={(e) =>
-                (draft.presentation = e.currentTarget.value as Template['presentation'])}
-            >
-              <option value="modal">Modal</option><option value="notification">Notification</option>
-            </select></label
-          >
-          <label>Title (optional)<input bind:value={draft.title} /></label>
-        {/if}
-        <label>Plain text<textarea rows="5" required bind:value={draft.text}></textarea></label>
-        <details class="cm-disclosure" open={!!initial?.definition.html}>
-          <summary>HTML version</summary>
-          <label>HTML (optional)<textarea rows="6" bind:value={draft.html}></textarea></label>
-        </details>
-        {#if draft.type === 'in_app'}<label
             >Button action<select
               value={draft.button?.action ?? ''}
-              onchange={(e) => {
-                draft.button = e.currentTarget.value
-                  ? { action: e.currentTarget.value, label: draft.button?.label ?? '' }
-                  : undefined;
-                preview = null;
-              }}
+              onchange={(e) => buttonAction(e.currentTarget.value)}
             >
               <option value="">None</option><option value="open_project">Open project</option
               ><option value="open_handbook">Open handbook</option>
             </select></label
-          >{#if draft.button}<label
-              >Button label<input required bind:value={draft.button.label} /></label
-            >{/if}{/if}
-      </fieldset>
-    </section>
-    <section class="cm-surface cm-preview" aria-label="Message preview">
-      <header class="cm-panel-head">
-        <h2>Preview</h2>
-        <Button variant="secondary" size="sm" disabled={action.busy} onclick={showPreview}
-          >Preview message</Button
-        >
-      </header>
-      <div class="cm-panel-body cm-fields">
-        {#if preview}
-          <article class="cm-message">
-            <strong>{preview.subject || preview.title || 'In-app message'}</strong>
-            {#if preview.from}<p class="cm-note">
-                From {preview.from}<br />Reply to {preview.reply_to}
-              </p>{/if}
-            {#if preview.html}
-              <div class="cm-buttons" aria-label="Preview format">
-                <Button
-                  size="sm"
-                  variant={format === 'html' ? 'secondary' : 'ghost'}
-                  aria-pressed={format === 'html'}
-                  onclick={() => (format = 'html')}>HTML</Button
-                >
-                <Button
-                  size="sm"
-                  variant={format === 'text' ? 'secondary' : 'ghost'}
-                  aria-pressed={format === 'text'}
-                  onclick={() => (format = 'text')}>Plain text</Button
-                >
-              </div>
-            {/if}
-            {#if preview.html && format === 'html'}<iframe
-                title={draft.type === 'email' ? 'HTML email preview' : 'HTML in-app preview'}
-                sandbox=""
-                referrerpolicy="no-referrer"
-                srcdoc={previewHeader + preview.html}
-                class="cm-mail-frame"
-              ></iframe>
-            {:else}<p class="cm-message-text">{preview.text}</p>{/if}
-            {#if preview.button}<span class="cm-state">{preview.button.label}</span>{/if}
-          </article>
-        {:else}<p class="cm-note">Preview this message with sample recipient data.</p>{/if}
-        <details class="cm-disclosure">
-          <summary>Liquid variables</summary>
-          <label
-            >Preview variables<textarea
-              rows="8"
-              bind:value={sample}
-              oninput={clearPreview}
-              disabled={action.busy}></textarea></label
           >
-        </details>
-        <label
-          >Test recipient email<input
-            type="text"
-            inputmode="email"
-            autocomplete="off"
-            bind:value={email}
-            oninput={() => (status = '')}
-            onkeydown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                void sendTest();
-              }
-            }}
-            disabled={action.busy}
-          /></label
-        >
-        {#if draft.type === 'in_app'}<p class="cm-note">
-            Use the email of an account in this project.
-          </p>{/if}
-        <div>
-          <Button variant="secondary" disabled={action.busy} onclick={sendTest}>Send test</Button>
+          {#if draft.button}<label
+              >Button label<input
+                required
+                bind:value={draft.button.label}
+                onfocus={(e) => focus(e.currentTarget)}
+              /></label
+            >{/if}
         </div>
-        {#if status}<p role="status">{status}</p>{/if}
-      </div>
+      {/if}
+    </fieldset>
+    <section class="cm-fields cm-template-preview" aria-label="Message preview">
+      <TemplatePreview {projectId} {draft} {sample} bind:asText />
+      {#if !triggers.length && workspace.segment_samples && JSON.stringify(workspace.samples?.[draft.type]) !== JSON.stringify(workspace.segment_samples[draft.type])}
+        <label class="cm-context"
+          >Sample trigger
+          <select
+            disabled={busy}
+            value={segmentExample ? 'segment' : 'event'}
+            onchange={(e) => {
+              const defaults = sample === example;
+              segmentExample = e.currentTarget.value === 'segment';
+              if (defaults) sample = example;
+            }}
+            ><option value="event">Event</option><option value="segment">Segment entry</option
+            ></select
+          >
+        </label>
+      {/if}
+      <Variables
+        bind:sample
+        {available}
+        {insert}
+        disabled={busy}
+        context={segment ? 'Segment entry' : 'Event'}
+        {warning}
+      />
     </section>
   </div>
 </form>
+{#if testing}
+  <EditorDialog label="Send test" busy={send.busy} oncancel={() => (testing = false)}>
+    <form onsubmit={sendTest} class="cm-fields cm-send">
+      <label
+        >Test recipient email<input
+          type="text"
+          inputmode="email"
+          autocomplete="off"
+          required
+          bind:value={email}
+          disabled={send.busy}
+        /></label
+      >
+      {#if draft.type === 'in_app'}<p class="cm-note">
+          Use the email of an account in this project. The test appears in the app.
+        </p>{/if}
+      {#if send.error}<p class="cm-error" role="alert">{send.error}</p>{/if}
+      <div class="cm-buttons cm:justify-end">
+        <Button variant="ghost" disabled={send.busy} onclick={() => (testing = false)}
+          >Cancel</Button
+        >
+        <Button type="submit" disabled={send.busy}>{send.busy ? 'Sending…' : 'Send test'}</Button>
+      </div>
+    </form>
+  </EditorDialog>
+{/if}
