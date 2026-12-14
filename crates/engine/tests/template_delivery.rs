@@ -350,3 +350,67 @@ async fn delayed_actions_keep_their_template_context_and_erasure_keeps_the_lifet
         );
     }
 }
+
+#[tokio::test]
+#[ignore = "requires owned PostgreSQL; use scripts/test-platform"]
+async fn template_source_is_editable_and_delivery_compiles_the_correct_version() {
+    let db = owned().await;
+    let id = project(&db).await;
+    let registry = Registry::default();
+    let email = "test@example.test";
+    mail::save_contact(&db, id, "sample", email, false)
+        .await
+        .unwrap();
+    for (version, source) in [
+        (
+            1,
+            "<style>b { color: red }</style><b onclick='x()'>Hello</b>",
+        ),
+        (
+            2,
+            "<style>b { color: blue }</style><b onclick='x()'>{{ externalId }}</b>",
+        ),
+    ] {
+        let template =
+            serde_json::from_value(json!({"type":"in_app","text":"fallback","html":source}))
+                .unwrap();
+        templates::save(&db, &registry, id, "example", &template, false, Utc::now())
+            .await
+            .unwrap();
+        let row = db.connection().query_one_raw(sql(
+            "SELECT definition, compiled_html FROM clickman_message_templates WHERE project_id=$1 AND key='example' AND version=$2",
+            vec![id.into(),version.into()]
+        )).await.unwrap().unwrap();
+        assert_eq!(
+            row.try_get::<Value>("", "definition").unwrap()["html"],
+            source
+        );
+        let compiled = row.try_get::<Option<String>>("", "compiled_html").unwrap();
+        if version == 1 {
+            let html = compiled.unwrap();
+            assert!(html.contains("red") && !html.contains("onclick"));
+        } else {
+            assert!(compiled.is_none());
+            templates::send_test(
+                &db,
+                &registry,
+                id,
+                &template,
+                email,
+                &json!({"externalId":"Me & You"}),
+            )
+            .await
+            .unwrap();
+            let message = db.connection().query_one_raw(sql(
+                "SELECT data->>'html' AS html FROM clickman_message_deliveries WHERE project_id=$1",
+                vec![id.into()]
+            )).await.unwrap().unwrap().try_get::<String>("", "html").unwrap();
+            assert!(
+                message.contains("blue")
+                    && message.contains("Me &amp; You")
+                    && !message.contains("onclick"),
+                "{message}"
+            );
+        }
+    }
+}

@@ -1,3 +1,5 @@
+mod html;
+
 use crate::{
     actions::Registry,
     campaigns::{invalid, valid_key},
@@ -117,6 +119,30 @@ impl Template {
             Self::InApp { .. } => "in_app",
         }
     }
+    // Preview returns the draft in an isolated frame. Both actual delivery paths
+    // run through this method. The cache belongs to this immutable version only.
+    pub(crate) fn delivery(
+        &self,
+        registry: &Registry,
+        project: Uuid,
+        variables: &Value,
+        compiled: Option<String>,
+    ) -> Result<Value> {
+        let mut data = self.render(registry, project, variables)?;
+        if let Some(source) = data["html"].as_str() {
+            let body = match compiled {
+                Some(value) => value,
+                None => html::compile(source, matches!(self, Self::Email { .. }))?,
+            };
+            data["html"] = if body.trim().is_empty() {
+                Value::Null
+            } else {
+                Value::String(body)
+            };
+        }
+        Ok(data)
+    }
+
     pub fn render(&self, registry: &Registry, project: Uuid, variables: &Value) -> Result<Value> {
         if variables.to_string().len() > MAX_INPUT_BYTES {
             return Err(invalid("template variables are too large"));
@@ -251,10 +277,17 @@ pub async fn save_version(
             &default_sample
         }
     };
-    template.render(registry, project, sample)?;
+    let rendered = template.delivery(registry, project, sample, None)?;
+    // Never persist sample values. Even a single interpolation may determine
+    // a URL, a CSS selector or an attribute, so sanitize after substitution.
+    let source = definition["html"].as_str().unwrap_or_default();
+    let compiled = rendered["html"]
+        .as_str()
+        .filter(|_| !source.contains("{{") && !source.contains("{%"))
+        .map(str::to_owned);
     crate::template_context::check_template_edit(&tx, project, registry, key, template).await?;
-    tx.execute_raw(sql("INSERT INTO clickman_message_templates(project_id,key,version,channel,definition,created_at) VALUES($1,$2,$3,$4,$5,$6)",
-        vec![project.into(),key.into(),version.into(),template.channel().into(),definition.into(),now.into()])).await?;
+    tx.execute_raw(sql("INSERT INTO clickman_message_templates(project_id,key,version,channel,definition,created_at,compiled_html) VALUES($1,$2,$3,$4,$5,$6,$7)",
+        vec![project.into(),key.into(),version.into(),template.channel().into(),definition.into(),now.into(),compiled.into()])).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -269,7 +302,7 @@ pub async fn send_test(
     variables: &Value,
 ) -> Result<()> {
     let email = crate::mail::mailbox(email)?;
-    let data = template.render(registry, project, variables)?;
+    let data = template.delivery(registry, project, variables, None)?;
     let id = Uuid::new_v4();
     match template {
         Template::InApp { .. } => {

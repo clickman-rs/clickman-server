@@ -136,6 +136,12 @@ Email templates select a project stream and store the sender, reply address, sub
 
 Create an `in_app::Inbox` from the serving connection pool, run its `listen()` once per process, and mount `inbox.router(sessions)` below the host's app-session path. The `AppSessions` implementation returns the authenticated project and recipient. `GET /releases` streams named SSE events with the ID and data. `POST /releases/{id}/shown` acknowledges a visible frame. Both routes require that same app identity. Clients reconnect to replay outstanding releases. Multiple devices may see a release before its first acknowledgement.
 
+### HTML delivery and preview
+
+Run the template HTML migration before switching workers. The editable definition always keeps the original source. ClickMan stores prepared static content in `compiled_html` for that version. A null value means an old version, plain text or a Liquid draft. The worker prepares these bodies after applying actual recipient values. Test sends prepare the current draft without saving it. Both paths bound output size, inline local style rules without file or HTTP loaders and filter markup, URLs and inline styles. Email preserves a conservative subset of responsive rules with simple selectors and values. In-app messages use a fragment with no injected background or padding. Use plain text for the fallback.
+
+The dashboard previews ordinary drafts immediately in an isolated frame. Liquid previews use the server with the selected trigger's sample values. JSON5 comments and trailing commas are accepted in the editor and only a JSON object is sent. Sample values do not change which variables a campaign supplies. A test send exercises final preparation in the target client.
+
 ### Test a template
 
 A project administrator can use **Templates → Send test** with an unsaved draft and the same Liquid variables used in the preview. The browser remembers the last successful destination for that project. The GraphQL mutation `sendTestMessageTemplate(projectId, definition, email, variables)` also returns success once the provider accepts the email or ClickMan queues the in-app message.

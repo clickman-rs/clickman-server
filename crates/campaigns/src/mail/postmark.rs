@@ -171,8 +171,11 @@ impl EmailAdapter for Postmark {
             "Metadata":{"clickman_release":release},"TrackOpens":false,"TrackLinks":"None"});
         if let Some(html) = data["html"].as_str() {
             body["HtmlBody"] = if marketing {
+                let end = html.strip_suffix("</body></html>");
+                let html = end.unwrap_or(html);
+                let close = if end.is_some() { "</body></html>" } else { "" };
                 json!(format!(
-                    "{html}<p><a href=\"{{{{{{ pm:unsubscribe }}}}}}\">Unsubscribe</a></p>"
+                    "{html}<p><a href=\"{{{{{{ pm:unsubscribe }}}}}}\">Unsubscribe</a></p>{close}"
                 ))
             } else {
                 json!(html)

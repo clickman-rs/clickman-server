@@ -272,6 +272,7 @@ impl Project {
         Ok(Json(
             serde_json::json!({"actions":registry.catalog(self.uuid),"host_events":registry.events(self.uuid),
             "sample":email_sample,"samples":{"email":email_sample,"in_app":registry.in_app_sample()},
+            "segment_samples":{"email":registry.segment_sample(true),"in_app":registry.segment_sample(false)},
             "email":registry.adapters.settings(store(ctx)?,self.uuid).await.map_err(error)?,
             "templates":campaign_reports::templates(store(ctx)?,self.uuid).await.map_err(error)?,
             "campaigns":campaign_reports::definitions(store(ctx)?,self.uuid).await.map_err(error)?}),

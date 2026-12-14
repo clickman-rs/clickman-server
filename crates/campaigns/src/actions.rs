@@ -114,6 +114,9 @@ impl Registry {
     pub fn in_app_sample(&self) -> Value {
         crate::template_context::sample(self, false, false)
     }
+    pub fn segment_sample(&self, email: bool) -> Value {
+        crate::template_context::sample(self, email, true)
+    }
     pub fn new(sender: WebhookSender) -> Self {
         let mut registry = Self {
             actions: BTreeMap::new(),

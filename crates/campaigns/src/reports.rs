@@ -13,7 +13,7 @@ pub async fn definitions(storage: &Storage, project: Uuid) -> Result<Vec<Value>>
     .await
 }
 pub async fn templates(storage: &Storage, project: Uuid) -> Result<Vec<Value>> {
-    rows(storage,"SELECT DISTINCT ON(key) to_jsonb(t) AS data FROM clickman_message_templates t WHERE project_id=$1 ORDER BY key,version DESC",vec![project.into()]).await
+    rows(storage,"SELECT DISTINCT ON(key) to_jsonb(t)-'compiled_html' AS data FROM clickman_message_templates t WHERE project_id=$1 ORDER BY key,version DESC",vec![project.into()]).await
 }
 pub async fn history(
     storage: &Storage,

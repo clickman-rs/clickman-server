@@ -18,7 +18,32 @@ impl MigratorTrait for Migrator {
             Box::new(WebhookLeases),
             Box::new(EmailStreams),
             Box::new(SegmentWorker),
+            Box::new(TemplateHtml),
         ]
+    }
+}
+
+struct TemplateHtml;
+impl MigrationName for TemplateHtml {
+    fn name(&self) -> &str {
+        "m20261214_000016_template_html"
+    }
+}
+#[async_trait::async_trait]
+impl MigrationTrait for TemplateHtml {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute_unprepared(include_str!("../015_template_html.sql"))
+            .await?;
+        Ok(())
+    }
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute_unprepared("ALTER TABLE clickman_message_templates DROP COLUMN compiled_html")
+            .await?;
+        Ok(())
     }
 }
 
